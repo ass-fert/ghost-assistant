@@ -21,7 +21,8 @@ export class Avatar {
     this.speaking = false;
     this.emotion = 'neutral';
     this.gesture = null;
-    this.params = new Map();
+    // 外部参数覆盖：key -> { value, until }，在有效期内压过待机动画
+    this.overrides = new Map();
     this.anchorX = 0.5;
     this.ready = false;
   }
@@ -135,12 +136,12 @@ export class Avatar {
     }
   }
 
+  /** 外部（协议 / 脚本）临时接管某个参数，2.5 秒后交还待机动画。 */
   setParam(key, value) {
     const numeric = Number(value);
     if (!Number.isFinite(numeric)) return;
-    this.params.set(key, numeric);
-    this.#set(key, numeric);
-    window.setTimeout(() => this.params.delete(key), 2500);
+    this.overrides.set(key, { value: numeric, until: performance.now() + 2500 });
+    this.#apply(key, numeric);
   }
 
   #tick(dt) {
@@ -152,15 +153,23 @@ export class Avatar {
     this.look.x += (targetLookX - this.look.x) * Math.min(1, dt * 5);
     this.look.y += (targetLookY - this.look.y) * Math.min(1, dt * 5);
 
-    let angleX = Math.sin(this.time * 0.55) * 4 + this.look.x * 15;
-    let angleY = Math.cos(this.time * 0.43) * 2.4 - this.look.y * 8;
-    let angleZ = Math.sin(this.time * 0.31) * 1.8;
-    let bodyZ = Math.sin(this.time * 0.5) * 1.4;
+    // 复合待机：多条互不同频的正弦叠加 —— 幅度更大，而且任何时刻都在动，不会停在某个姿势上
+    const wave = (freq, phase = 0) => Math.sin(this.time * freq + phase);
+    let angleX = wave(0.62) * 8.5 + wave(1.37, 1.1) * 3.8 + this.look.x * 15;
+    let angleY = wave(0.47, 0.8) * 6 + wave(1.13, 2.3) * 3 - this.look.y * 8;
+    let angleZ = wave(0.35, 1.6) * 3.6 + wave(0.91, 0.2) * 2;
+    let bodyX = wave(0.52, 0.4) * 4.2 + wave(1.21) * 1.8 + this.look.x * 3;
+    let bodyY = wave(0.41, 1.2) * 2.6 + wave(0.97, 0.6) * 1.2;
+    let bodyZ = wave(0.31, 2.1) * 2.8 + wave(0.77, 0.9) * 1.5;
+    let breath = 0.5 + 0.5 * wave(1.25);
     if (this.maintenance) {
       angleX *= 0.35;
       angleY *= 0.35;
       angleZ *= 0.35;
+      bodyX *= 0.35;
+      bodyY *= 0.35;
       bodyZ *= 0.35;
+      breath = 0.5 + (breath - 0.5) * 0.35;
     }
     let mouthOpen = 0;
 
@@ -197,9 +206,11 @@ export class Avatar {
     this.#set('ParamAngleX', angleX);
     this.#set('ParamAngleY', angleY);
     this.#set('ParamAngleZ', angleZ);
-    this.#set('ParamBodyAngleX', this.look.x * 3.5);
+    this.#set('ParamBodyAngleX', bodyX);
+    this.#set('ParamBodyAngleY', bodyY);
     this.#set('ParamBodyAngleZ', bodyZ);
     this.#set('ParamMouthOpenY', this.mouth);
+    this.#set('ParamBreath', breath);
 
     // 眨眼：模型自带的 EyeBlink 组不可用时，用一条缓慢的眨眼曲线兜底
     if (this.#has('ParamEyeLOpen')) {
@@ -218,9 +229,18 @@ export class Avatar {
     return this.model?.internalModel?.coreModel?.getParameterIndex?.(id) >= 0;
   }
 
+  /** 待机动画写参数：外部覆盖还没过期时让位，过期后自动收回控制权。 */
   #set(id, value) {
+    const override = this.overrides.get(id);
+    if (override) {
+      if (override.until > performance.now()) return;
+      this.overrides.delete(id);
+    }
+    this.#apply(id, value);
+  }
+
+  #apply(id, value) {
     if (!this.core) return;
-    if (this.params.has(id)) return;
     try {
       this.core.setParameterValueById(id, value);
     } catch {

@@ -88,14 +88,19 @@ void LAppMinimumDelegate::ApplyOverrides(Csm::CubismModel* model)
     static const float forms[4] = { 0.1f, 0.9f, -0.7f, -0.35f };
     apply("ParamMouthForm", forms[g_emotion]);
 
-    // 程序化待机：轻微摆头/身体起伏 + 呼吸 + 眨眼，保证没有 motion 文件也有“活着”的感觉
+    // 程序化待机：多条互不同频的正弦叠加，幅度更大且任何时刻都在动（参数与 Web 端 Avatar 保持一致）
     const double idle = std::chrono::duration<double>(std::chrono::steady_clock::now() - g_start).count();
-    apply("ParamAngleX", 5.0f * static_cast<float>(std::sin(idle * 0.55)));
-    apply("ParamAngleY", 4.0f * static_cast<float>(std::sin(idle * 0.42 + 0.8)));
-    apply("ParamAngleZ", 2.5f * static_cast<float>(std::sin(idle * 0.33 + 1.6)));
-    apply("ParamBodyAngleX", 3.0f * static_cast<float>(std::sin(idle * 0.47 + 0.4)));
-    apply("ParamBodyAngleZ", 1.2f * static_cast<float>(std::sin(idle * 0.29 + 2.1)));
-    apply("ParamBreath", 0.5f + 0.5f * static_cast<float>(std::sin(idle * 1.1)));
+    const auto wave = [idle](double freq, double phase)
+    {
+        return static_cast<float>(std::sin(idle * freq + phase));
+    };
+    apply("ParamAngleX", 8.5f * wave(0.62, 0.0) + 3.8f * wave(1.37, 1.1));
+    apply("ParamAngleY", 6.0f * wave(0.47, 0.8) + 3.0f * wave(1.13, 2.3));
+    apply("ParamAngleZ", 3.6f * wave(0.35, 1.6) + 2.0f * wave(0.91, 0.2));
+    apply("ParamBodyAngleX", 4.2f * wave(0.52, 0.4) + 1.8f * wave(1.21, 0.0));
+    apply("ParamBodyAngleY", 2.6f * wave(0.41, 1.2) + 1.2f * wave(0.97, 0.6));
+    apply("ParamBodyAngleZ", 2.8f * wave(0.31, 2.1) + 1.5f * wave(0.77, 0.9));
+    apply("ParamBreath", 0.5f + 0.5f * wave(1.25, 0.0));
     const double blinkPhase = std::fmod(idle, 4.3);
     float eyeOpen = 1.0f;
     if (blinkPhase > 4.06 && blinkPhase < 4.22)

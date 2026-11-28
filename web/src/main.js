@@ -609,22 +609,7 @@ function resumeVoiceWatch() {
 }
 
 if (settings.voiceWatch) setTimeout(() => window.GhostShell?.startVoiceWatch?.(), 2000);
-if (!nativeMode) {
-  const idleStart = performance.now();
-  setInterval(() => {
-    if (!avatar?.model) return;
-    const t = (performance.now() - idleStart) / 1000;
-    avatar.setParam('ParamAngleX', Math.sin(t * 0.55) * 5);
-    avatar.setParam('ParamAngleY', Math.sin(t * 0.42 + 0.8) * 4);
-    avatar.setParam('ParamAngleZ', Math.sin(t * 0.33 + 1.6) * 2.5);
-    avatar.setParam('ParamBodyAngleX', Math.sin(t * 0.47 + 0.4) * 3);
-    avatar.setParam('ParamBreath', 0.5 + 0.5 * Math.sin(t * 1.1));
-    const blink = (t % 4.3);
-    const eye = blink > 4.06 && blink < 4.22 ? 0 : 1;
-    avatar.setParam('ParamEyeLOpen', eye);
-    avatar.setParam('ParamEyeROpen', eye);
-  }, 80);
-}
+/* 待机动画由 Avatar / NativeAvatar 自己驱动，这里不再重复推参数（旧的 setInterval 会和待机动画互相覆盖） */
 if (nativeMode && store.get().settings.modelId !== DEFAULT_MODEL_ID) {
   setTimeout(() => {
     const model = modelOf(store.get().settings.modelId);
