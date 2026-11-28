@@ -1,0 +1,72 @@
+/**
+ * Android 外壳平台实现：把 window.GhostShell 的 JNI 桥收拢成一组稳定接口。
+ * 只有这个文件知道 GhostShell 的存在，其余模块依赖 platform 抽象。
+ */
+
+const call = (target, method, fallback, ...args) => {
+  try {
+    const fn = target?.[method];
+    return typeof fn === 'function' ? fn.apply(target, args) : fallback;
+  } catch (error) {
+    console.warn(`[platform] GhostShell.${method} failed`, error);
+    return fallback;
+  }
+};
+
+export function createAndroidPlatform(shell = globalThis.GhostShell) {
+  return {
+    kind: 'android',
+    isNative: true,
+
+    nativeAvatar: () => Boolean(call(shell, 'nativeAvatar', false)),
+    defaultWsUrl: () => call(shell, 'defaultWsUrl', '') || '',
+    appVersion: () => call(shell, 'appVersion', '') || '',
+
+    setSpeaking: (active) => call(shell, 'setSpeaking', undefined, Boolean(active)),
+    setEmotion: (emotion) => call(shell, 'setEmotion', undefined, emotion ?? 'neutral'),
+    setParam: (id, value) => call(shell, 'setParam', undefined, id, Number(value) || 0),
+    setModel: (directory) => call(shell, 'setModel', undefined, directory),
+    setModelPath: (path) => call(shell, 'setModelPath', undefined, path),
+    tap: (x, y) => call(shell, 'tap', undefined, Number(x) || 0.5, Number(y) || 0.5),
+
+    startVoiceWatch: () => call(shell, 'startVoiceWatch', false) !== false,
+    stopVoiceWatch: () => call(shell, 'stopVoiceWatch', undefined),
+
+    /** 原生 VAD 回调：包住全局钩子，便于以后换实现而不改调用方。 */
+    onVoiceLevel: (handler) => { globalThis.__ghostVoiceLevel = handler; },
+    onVoiceEvent: (handler) => { globalThis.__ghostVoice = handler; },
+
+    modelImport: {
+      supported: typeof shell?.beginModelImport === 'function',
+      begin: (id) => Boolean(call(shell, 'beginModelImport', false, id)),
+      writeChunk: (id, relative, base64, append) =>
+        Boolean(call(shell, 'writeModelChunk', false, id, relative, base64, append)),
+      finish: (id) => call(shell, 'finishModelImport', '') || '',
+      path: (id) => call(shell, 'importedModelPath', '') || '',
+      remove: (id) => call(shell, 'deleteImportedModel', undefined, id),
+    },
+
+    permissions: {
+      supported: typeof shell?.permissionStatus === 'function',
+      status: () => {
+        try {
+          return JSON.parse(call(shell, 'permissionStatus', '{}'));
+        } catch {
+          return null;
+        }
+      },
+      requestAll: () => call(shell, 'requestAllPermissions', undefined),
+      openOverlay: () => call(shell, 'openOverlaySettings', undefined),
+      openAllFiles: () => call(shell, 'openAllFilesSettings', undefined),
+      requestBackgroundLocation: () => call(shell, 'requestBackgroundLocation', undefined),
+      requestBattery: () => call(shell, 'requestBatteryExemption', undefined),
+      openAppSettings: () => call(shell, 'openAppSettings', undefined),
+    },
+
+    kiosk: {
+      supported: typeof shell?.enableKiosk === 'function',
+      enable: () => Boolean(call(shell, 'enableKiosk', false)),
+      disable: () => call(shell, 'disableKiosk', undefined),
+    },
+  };
+}

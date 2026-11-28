@@ -1,11 +1,12 @@
 /**
  * 原生 Cubism 渲染桥（Android 外壳内使用）。
  * 与 Web 版 Avatar 保持同一组方法，main.js 可以无感切换。
+ * 只依赖 platform 接口，不直接触碰 window.GhostShell。
  */
-const bridge = () => window.GhostShell;
-
 export class NativeAvatar {
-  constructor() {
+  constructor(platform) {
+    if (!platform) throw new Error('NativeAvatar 需要 platform 适配层');
+    this.platform = platform;
     this.ready = true;
     this.maintenance = false;
     this.native = true;
@@ -20,23 +21,23 @@ export class NativeAvatar {
 
   async switchModel(directory) {
     /* 原生模型切换由外壳负责 */
-    if (directory) bridge()?.setModel?.(directory);
+    if (directory) this.platform.setModel(directory);
   }
 
   setModel(directory) {
-    bridge()?.setModel?.(directory);
+    this.platform.setModel(directory);
   }
 
   setSpeaking(active) {
-    bridge()?.setSpeaking?.(Boolean(active));
+    this.platform.setSpeaking(Boolean(active));
   }
 
   setEmotion(emotion) {
-    bridge()?.setEmotion?.(emotion ?? 'neutral');
+    this.platform.setEmotion(emotion ?? 'neutral');
   }
 
   setParam(key, value) {
-    bridge()?.setParam?.(key, Number(value) || 0);
+    this.platform.setParam(key, Number(value) || 0);
   }
 
   setMaintenance(flag) {
@@ -68,6 +69,6 @@ export class NativeAvatar {
   }
 
   tap(x, y) {
-    bridge()?.tap?.(Number(x) || 0.5, Number(y) || 0.5);
+    this.platform.tap(x, y);
   }
 }

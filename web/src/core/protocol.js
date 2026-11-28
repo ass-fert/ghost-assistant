@@ -9,6 +9,9 @@ export const UPLINK = Object.freeze({
   DEVICE_STATE: 'device_state',
   RISK_CONFIRM: 'risk_confirm',
   LIVE2D_TAP: 'live2d_tap',
+  ALERT: 'alert',
+  TOOL_RESULT: 'tool_result',
+  ADMIN_RESPONSE: 'admin_response',
 });
 
 export const DOWNLINK = Object.freeze({
@@ -17,6 +20,8 @@ export const DOWNLINK = Object.freeze({
   LIVE2D_PARAM: 'live2d_param',
   DEVICE_CONTROL: 'device_control',
   DIALOG_STATE: 'dialog_state',
+  ADMIN_REQUEST: 'admin_request',
+  TOOL_CALL: 'tool_call',
 });
 
 export const DIALOG = Object.freeze({

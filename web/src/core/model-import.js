@@ -28,24 +28,27 @@ const uniqueId = (base, existing) => {
   return `${base}-${Date.now().toString(36)}`;
 };
 
-async function writeFile(id, relative, bytes) {
+function writeFile(target, id, relative, bytes) {
   let first = true;
   for (let offset = 0; offset < bytes.length; offset += CHUNK_BYTES) {
     const chunk = bytes.subarray(offset, Math.min(offset + CHUNK_BYTES, bytes.length));
-    const ok = window.GhostShell.writeModelChunk(id, relative, encodeBase64(chunk), !first);
+    const ok = target.writeChunk(id, relative, encodeBase64(chunk), !first);
     if (!ok) throw new Error(`写入失败：${relative}`);
     first = false;
   }
-  if (bytes.length === 0) window.GhostShell.writeModelChunk(id, relative, '', false);
+  if (bytes.length === 0) target.writeChunk(id, relative, '', false);
 }
 
 /**
- * 解析 Live2D ZIP 并通过 Android 桥把文件落到应用私有目录。
- * 只支持原生外壳；浏览器模式没有文件系统写入能力。
+ * 解析 Live2D ZIP 并通过注入的写入目标（Android 平台适配层）落到应用私有目录。
+ * 浏览器平台没有文件系统写入能力，target.supported 为 false 时直接拒绝。
+ *
+ * @param {ArrayBuffer} buffer ZIP 内容
+ * @param {string} filename 原始文件名（用于生成模型 id 与展示名）
+ * @param {object} options { existingIds, onProgress, target }
  */
-export async function importModelZip(buffer, filename, existingIds = [], onProgress = () => {}) {
-  const shell = window.GhostShell;
-  if (!shell?.beginModelImport) throw new Error('当前环境不支持导入模型（需要在 Android 应用内）');
+export async function importModelZip(buffer, filename, { existingIds = [], onProgress = () => {}, target } = {}) {
+  if (!target?.supported) throw new Error('当前环境不支持导入模型（需要在 Android 应用内）');
 
   const files = await readZip(buffer);
   const entries = [...files.entries()].filter(([name]) => name && !name.endsWith('/'));
@@ -84,23 +87,23 @@ export async function importModelZip(buffer, filename, existingIds = [], onProgr
   if (total > MAX_TOTAL) throw new Error('模型包超过 120MB');
 
   const id = uniqueId(sanitizeId(filename), existingIds);
-  if (!shell.beginModelImport(id)) throw new Error('无法创建模型目录');
+  if (!target.begin(id)) throw new Error('无法创建模型目录');
 
   let index = 0;
   try {
     for (const [name, data] of scoped) {
       const relative = name.slice(prefix.length);
       if (!relative) continue;
-      const target = name === jsonName ? `${id}.model3.json` : relative;
-      await writeFile(id, target, data);
+      const next = name === jsonName ? `${id}.model3.json` : relative;
+      await writeFile(target, id, next, data);
       index += 1;
       onProgress(index, scoped.length);
     }
-    const path = shell.finishModelImport(id);
+    const path = target.finish(id);
     if (!path) throw new Error('模型文件不完整，导入失败');
     return { id, name: filename.replace(/\.zip$/i, ''), path };
   } catch (error) {
-    shell.deleteImportedModel?.(id);
+    target.remove?.(id);
     throw error;
   }
 }
