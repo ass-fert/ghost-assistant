@@ -264,7 +264,7 @@ async function main() {
 
     /* ------------------------------ 启动服务 ------------------------------ */
     bridgeServer = await startBridge({ port: bridgePort, token, store, agent: new Agent({ store, llm: null }) });
-    adminServer = await startAdmin({ port: adminPort, store, password: adminPassword });
+    adminServer = await startAdmin({ port: adminPort, store, password: adminPassword, bridge: bridgeServer });
     marketServer = await startMarket({ port: marketPort, marketDir, store });
 
     /* ------------------------------ 鉴权 ------------------------------ */
@@ -384,7 +384,7 @@ async function main() {
       'plugin.enable': () => ({ ok: true }),
       'plugin.disable': () => ({ ok: true }),
       'plugin.permissions.revoke': () => ({ ok: true }),
-      'live2d.switch': () => ({ ok: true, current: 'ghost' }),
+      'live2d.switch': () => ({ ok: true, current: 'yuan' }),
       'panel.preview': () => ({ schema: { type: 'page', title: '测试面板', children: [] } }),
       'sensor.history': () => ({ items: [{ ts: Date.now(), value: 24.5, unit: '℃' }] }),
       'alert.save': () => ({ ok: true }),
@@ -505,11 +505,11 @@ async function main() {
 
     await test('admin: Live2D 列表与切换', async () => {
       const list = await request('/api/live2d/list', { cookie });
-      assert(list.status === 200 && list.json.items.some((item) => item.id === 'ghost'), '未找到 ghost 模型');
+      assert(list.status === 200 && list.json.items.some((item) => item.id === 'yuan'), '未找到 yuan 模型');
       const switched = await request('/api/live2d/switch', {
         method: 'POST',
         headers: { 'content-type': 'application/json', origin, 'x-ghost-csrf': csrf },
-        body: JSON.stringify({ id: 'ghost' }),
+        body: JSON.stringify({ id: 'yuan' }),
         cookie,
       });
       assert(switched.status === 200, `切换失败：${switched.status} ${switched.text}`);

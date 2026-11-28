@@ -1,0 +1,304 @@
+/**
+ * 单个平板端连接：协议上下行、风险确认、插件工具调用、Agent 上下文。
+ * 所有共享状态都挂在 bridge 实例上，不再访问模块级变量。
+ */
+import { splitSentences } from '../agent.mjs';
+
+const RISK_TIMEOUT_MS = 12000;
+const PLUGIN_TIMEOUT_MS = 5000;
+
+function isOpen(socket) {
+  return socket && socket.readyState === socket.OPEN;
+}
+
+export function rejectPendingForSocket(bridge, socket, reason) {
+  for (const [reqId, pending] of bridge.rpcPending) {
+    if (pending.socket !== socket) continue;
+    clearTimeout(pending.timer);
+    bridge.rpcPending.delete(reqId);
+    const error = new Error(reason);
+    error.code = 'NO_CLIENT';
+    error.status = 503;
+    pending.reject(error);
+  }
+  for (const [toolCallId, pending] of bridge.pluginPending) {
+    if (pending.socket !== socket) continue;
+    clearTimeout(pending.timer);
+    bridge.pluginPending.delete(toolCallId);
+    pending.reject(new Error(reason));
+  }
+}
+
+export function createSession(bridge, socket) {
+  const session = {
+    socket,
+    pendingRisk: new Map(),
+    riskNotices: new Map(),
+    timers: new Set(),
+  };
+
+  const send = (payload) => {
+    if (isOpen(socket)) socket.send(JSON.stringify(payload));
+  };
+  session.send = send;
+
+  const later = (fn, ms) => {
+    const timer = setTimeout(() => {
+      session.timers.delete(timer);
+      fn();
+    }, ms);
+    session.timers.add(timer);
+  };
+
+  const speak = (text, emotion = 'neutral', meta = null) => {
+    const motionId = emotion === 'happy' ? 'nod' : emotion === 'worried' ? 'tilt' : emotion === 'alert' ? 'surprise' : 'idle';
+    send({ type: 'live2d_motion', motionId });
+    let delay = 0;
+    const streamId = bridge.nextId('s');
+    for (const line of splitSentences(text)) {
+      later(() => send({ type: 'tts_speak', text: line, streamId, emotion, ...(meta ? { meta } : {}) }), delay);
+      delay += 380;
+    }
+  };
+
+  const control = (deviceId, cmd, { awaitRisk = false } = {}) => {
+    const toolCallId = bridge.nextId('t');
+    const device = bridge.devices.get(deviceId);
+    send({ type: 'device_control', toolCallId, deviceId, cmd });
+    if (device?.extra?.riskLevel === 'high') {
+      // 记录一次待确认，用于用户取消时给出反馈。
+      const noticeTimer = setTimeout(() => {
+        session.riskNotices.delete(toolCallId);
+        session.timers.delete(noticeTimer);
+      }, 60000);
+      session.timers.add(noticeTimer);
+      session.riskNotices.set(toolCallId, { deviceId, cmd });
+    }
+    if (!awaitRisk) return Promise.resolve(true);
+    return new Promise((resolvePromise) => {
+      const timer = setTimeout(() => {
+        session.pendingRisk.delete(toolCallId);
+        session.timers.delete(timer);
+        resolvePromise(false);
+      }, RISK_TIMEOUT_MS);
+      session.timers.add(timer);
+      session.pendingRisk.set(toolCallId, (accept) => {
+        clearTimeout(timer);
+        session.timers.delete(timer);
+        session.pendingRisk.delete(toolCallId);
+        resolvePromise(accept);
+      });
+    });
+  };
+
+  const invokePlugin = ({ pluginId, tool, args = {} }) => {
+    const toolCallId = bridge.nextId('pt');
+    send({ type: 'tool_call', toolCallId, name: 'plugin_tool', pluginId, tool, args });
+    return new Promise((resolvePromise, rejectPromise) => {
+      const timer = setTimeout(() => {
+        bridge.pluginPending.delete(toolCallId);
+        rejectPromise(new Error('插件工具调用超时'));
+      }, PLUGIN_TIMEOUT_MS);
+      bridge.pluginPending.set(toolCallId, {
+        socket,
+        resolve: resolvePromise,
+        reject: rejectPromise,
+        timer,
+        pluginId,
+        tool,
+      });
+    });
+  };
+
+  /** 交给 Agent 的上下文。 */
+  const ctx = {
+    source: 'client',
+    send,
+    speak,
+    control,
+    listDevices: () => [...bridge.devices.values()],
+    rpc: (method, params, timeoutMs) => bridge.sendRpc(method, params, { timeoutMs }),
+    invokePlugin,
+  };
+
+  send({ type: 'dialog_state', state: 'IDLE' });
+  const hour = new Date().getHours();
+  const greeting = hour < 11 ? '早上好呀。' : hour < 18 ? '下午好呀。' : '晚上好呀。';
+  later(() => {
+    speak(`${greeting}我在这儿。`, 'happy', { greeting: true });
+    try {
+      bridge.store?.addChat({
+        role: 'assistant',
+        text: `${greeting}我在这儿。`,
+        meta: { source: 'greeting' },
+      });
+    } catch {
+      /* 日志失败不影响连接 */
+    }
+  }, 700);
+
+  socket.on('message', async (raw) => {
+    let message;
+    try {
+      message = JSON.parse(raw.toString());
+    } catch {
+      return;
+    }
+    if (!message || typeof message.type !== 'string') return;
+
+    if (message.type === 'ping') {
+      send({ type: 'pong', ts: Date.now() });
+      return;
+    }
+
+    if (message.type === 'device_state') {
+      if (!message.deviceId) return;
+      const previous = bridge.devices.get(message.deviceId) ?? {};
+      const entity = {
+        ...previous,
+        ...message,
+        online: message.online !== false,
+        extra: {
+          name: message.extra?.name ?? previous.extra?.name ?? previous.name ?? message.deviceId,
+          riskLevel:
+            message.extra?.riskLevel ??
+            previous.extra?.riskLevel ??
+            (String(message.deviceId).includes('lock') ? 'high' : 'low'),
+        },
+      };
+      bridge.devices.set(message.deviceId, entity);
+      try {
+        bridge.store?.upsertDevice(message.deviceId, entity);
+      } catch (error) {
+        bridge.log('设备镜像写入失败', error.message);
+      }
+      return;
+    }
+
+    if (message.type === 'risk_confirm') {
+      const accepted = Boolean(message.accept);
+      const waiter = session.pendingRisk.get(message.toolCallId);
+      if (waiter) waiter(accepted);
+      if (!accepted) {
+        session.riskNotices.delete(message.toolCallId);
+        speak('好的，那我先不动它。', 'neutral');
+      }
+      return;
+    }
+
+    if (message.type === 'live2d_tap') {
+      later(() => speak('嗯？我在听。', 'happy'), 220);
+      return;
+    }
+
+    if (message.type === 'wake_up') {
+      send({ type: 'dialog_state', state: 'LISTENING' });
+      return;
+    }
+
+    if (message.type === 'asr_result') {
+      const text = String(message.text ?? '').trim();
+      if (!text || message.isFinal === false) return;
+      send({ type: 'dialog_state', state: 'THINKING' });
+      later(() => {
+        Promise.resolve(bridge.agent?.handleUtterance(text, ctx)).catch((error) => {
+          bridge.log('Agent 处理失败', error.message);
+          send({ type: 'dialog_state', state: 'IDLE' });
+          speak('我刚刚走神了，你再说一次好吗？', 'worried');
+        });
+      }, 420);
+      return;
+    }
+
+    if (message.type === 'admin_response') {
+      const pending = bridge.rpcPending.get(message.reqId);
+      if (!pending) return;
+      clearTimeout(pending.timer);
+      bridge.rpcPending.delete(message.reqId);
+      if (message.ok) {
+        pending.resolve(message.data ?? null);
+      } else {
+        const error = new Error(message.error?.message ?? message.error ?? '平板端处理失败');
+        error.code = 'CLIENT_ERROR';
+        error.status = 502;
+        pending.reject(error);
+      }
+      return;
+    }
+
+    if (message.type === 'plugin_result') {
+      const pending = bridge.pluginPending.get(message.toolCallId);
+      if (!pending) return;
+      clearTimeout(pending.timer);
+      bridge.pluginPending.delete(message.toolCallId);
+      if (message.ok === false) pending.reject(new Error(message.error?.message ?? message.error ?? '插件执行失败'));
+      else pending.resolve(message.data ?? message.result ?? null);
+      return;
+    }
+
+    if (message.type.startsWith('plugin_')) {
+      handlePluginUpstream(bridge, session, message);
+      return;
+    }
+
+    if (message.type === 'alert') {
+      send({ type: 'dialog_state', state: 'THINKING' });
+      Promise.resolve(bridge.agent?.handleAlert(ctx, message))
+        .catch((error) => bridge.log('告警处理失败', error.message))
+        .finally(() => send({ type: 'dialog_state', state: 'IDLE' }));
+      return;
+    }
+
+    if (message.type === 'pong') return;
+  });
+
+  socket.on('close', () => {
+    for (const timer of session.timers) clearTimeout(timer);
+    session.timers.clear();
+    session.pendingRisk.clear();
+    session.riskNotices.clear();
+    bridge.sessions.delete(session);
+    rejectPendingForSocket(bridge, socket, '平板端已断开');
+    bridge.log(`client left (${bridge.sessions.size})`);
+  });
+
+  socket.on('error', (error) => bridge.log('客户端连接错误', error.message));
+
+  bridge.sessions.add(session);
+  return session;
+}
+
+function handlePluginUpstream(bridge, session, message) {
+  const data = message.data ?? message;
+  const plugins = Array.isArray(data)
+    ? data
+    : Array.isArray(data?.plugins)
+      ? data.plugins
+      : data?.plugin
+        ? [data.plugin]
+        : message.plugin
+          ? [message.plugin]
+          : null;
+  if (plugins) {
+    for (const plugin of plugins) {
+      if (!plugin || !(plugin.id || plugin.pluginId)) continue;
+      try {
+        bridge.store?.upsertPlugin(plugin.id ?? plugin.pluginId, plugin);
+      } catch (error) {
+        bridge.log('插件镜像写入失败', error.message);
+      }
+    }
+  }
+  try {
+    bridge.store?.addAudit({
+      tool: message.type,
+      args: { pluginId: message.pluginId ?? data?.id ?? null },
+      result: { ok: true, received: true },
+      source: 'client',
+      durationMs: 0,
+    });
+  } catch {
+    /* 忽略审计失败 */
+  }
+  session.send({ type: 'ack', of: message.type, ts: Date.now() });
+}

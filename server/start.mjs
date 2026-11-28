@@ -11,7 +11,7 @@
 import { networkInterfaces } from 'node:os';
 import { openStore } from './store.mjs';
 import { Agent } from './agent.mjs';
-import { startBridge, closeBridge, getRuntimeInfo } from './bridge.mjs';
+import { startBridge, closeBridge } from './bridge.mjs';
 import { startAdmin } from './admin.mjs';
 import { startMarket } from './market.mjs';
 
@@ -58,8 +58,8 @@ async function main() {
   const agent = new Agent({ store });
   console.log(`[ghost] Agent：${agent.llmEnabled ? '已配置 LLM' : '规则兜底模式'}`);
 
-  await startBridge({ port: bridgePort, token, store, agent });
-  admin = await startAdmin({ port: adminPort, store, password: adminPassword });
+  const bridge = await startBridge({ port: bridgePort, token, store, agent });
+  admin = await startAdmin({ port: adminPort, store, password: adminPassword, bridge });
   market = await startMarket({ port: marketPort, store });
 
   const ip = lanAddress();
@@ -69,7 +69,7 @@ async function main() {
   console.log(`  局域网管理后台   : http://${ip}:${adminPort}/admin`);
   console.log(`  插件市场         : http://${ip}:${marketPort}/market/list`);
   console.log(`  健康检查         : http://${ip}:${adminPort}/health`);
-  console.log(`  桥接状态         : ${JSON.stringify(getRuntimeInfo())}`);
+  console.log(`  桥接状态         : ${JSON.stringify(bridge.getRuntimeInfo())}`);
   console.log('  按 Ctrl+C 结束');
   console.log('');
 }
