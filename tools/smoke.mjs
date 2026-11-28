@@ -135,6 +135,52 @@ try {
     return await p;
   })()`);
 
+  /* ui-engine：所有节点类型都能渲染（含 table / chart / visibleWhen） */
+  results.uiEngine = await evaluate(`(async()=>{
+    try {
+      const { renderUiPage } = await import('./src/core/ui-engine.js');
+      const schema = {
+        type: 'page', schemaVersion: 1, title: 'Smoke 页面',
+        children: [
+          { type: 'text', title: '文本', content: '内容' },
+          { type: 'group', title: '分组', children: [{ type: 'text', content: '组内' }] },
+          { type: 'card', title: '卡片', children: [
+            { type: 'switch', title: '开关', bind: 'state://light_living_01/state', action: 'device://light_living_01/power' },
+            { type: 'slider', title: '亮度', min: 0, max: 100, bind: 'state://light_living_01/value', action: 'device://light_living_01/brightness' },
+            { type: 'button', title: '按钮', action: 'device://light_living_01/power' },
+            { type: 'input', title: '输入', placeholder: '说点什么' },
+            { type: 'select', title: '选择', options: ['a', 'b'], action: 'device://light_living_01/power' },
+            { type: 'colorpicker', title: '颜色' },
+            { type: 'text', title: '仅亮灯时出现', visibleWhen: 'state://light_living_01/state == "on"' }
+          ]},
+          { type: 'table', title: '表格', rows: [{ ts: Date.now(), value: 1 }, { ts: Date.now(), value: 2 }] },
+          { type: 'chart', title: '图表', mode: 'bar', values: [1, 3, 2, 5] }
+        ]
+      };
+      const view = renderUiPage(schema, {
+        getDevice: (id) => __app.home.get(id),
+        listDevices: () => __app.home.list(),
+        can: () => true,
+        onAction: () => {},
+        history: async () => [{ ts: Date.now(), value: 1 }],
+        toast: () => {}
+      });
+      document.body.append(view.el);
+      view.update();
+      const result = {
+        children: view.el.children.length,
+        switch: !!view.el.querySelector('.switch'),
+        slider: !!view.el.querySelector('.slider-row'),
+        table: !!view.el.querySelector('table'),
+        chart: !!view.el.querySelector('svg.spark'),
+        bars: view.el.querySelectorAll('svg.spark rect').length
+      };
+      view.destroy();
+      view.el.remove();
+      return JSON.stringify(result);
+    } catch (e) { return 'ERR ' + e.message; }
+  })()`);
+
   results.errors = consoleErrors.slice(0, 10);
   console.log(JSON.stringify(results, null, 2));
   ws.close();

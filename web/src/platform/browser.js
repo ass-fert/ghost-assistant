@@ -21,7 +21,7 @@ export function createBrowserPlatform() {
     setModelPath: noop,
     tap: noop,
 
-    startVoiceWatch: () => false,
+    startVoiceWatch: noop,
     stopVoiceWatch: noop,
     onVoiceLevel: noop,
     onVoiceEvent: noop,

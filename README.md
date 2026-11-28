@@ -119,7 +119,7 @@ cd android
 | 第十章 UI Schema | `core/ui-engine.js` |
 | 第十一章 安全 | 验签、权限范围、TLS-only 出站、CSRF、脱敏、高风险确认 |
 
-逐步骤验收见 [docs/COVERAGE.md](docs/COVERAGE.md)。
+逐步骤验收见 [docs/COVERAGE.md](docs/COVERAGE.md)，分层与模块契约见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
 
 ## 4. 插件格式
 
@@ -164,28 +164,47 @@ node server/start.mjs
 LLM 未配置或不可达时走内置意图规则；配置后启用 Function Calling、记忆检索与审计。
 服务端数据落在 `server/data/ghost.db`（SQLite，`node:sqlite`），市场密钥在 `market/keys/`（私钥仅本地）。
 
-自检：
+自检（详细分层见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)）：
 
 ```bash
-node server/selftest.mjs   # 36 项 PASS
+node server/selftest.mjs          # 服务端 36 项集成测试（store/bridge/admin/market/agent）
+node --test tools/unit.test.mjs   # 11 项单元测试（告警 DSL / ZIP / 协议 / 平台适配）
+node tools/e2e.mjs                # 端到端：连接→对话→告警→插件→历史→刷新恢复
+node tools/smoke.mjs              # 界面冒烟：设置、7 个控制台标签、ui-engine 全节点
 ```
+
+`e2e.mjs` / `smoke.mjs` 需要先启动 `node server/serve.mjs web` 与 `node server/start.mjs`。
 
 ## 6. 目录
 
 ```
-web/                       平板界面（零构建）
-  src/core/                db / alerts / ui-engine / protocol / bus / client / home / voice / avatar / native-avatar / market
+web/                       平板界面（零构建 ESM）
+  src/main.js              组合根：平台/存储/装配/启动
+  src/app/                 settings / chat-log / speech / downlink / actions / admin-rpc /
+                           alerts-engine / device-sync / trust-keys / voice-watch
+  src/platform/            浏览器与 Android GhostShell 适配
+  src/shared/              dom / host / time
+  src/ui/                  首页壳层、设备面板、字幕、设置弹层、确认框、toast、插件示例
+  src/pages/console/       控制台壳层 + 7 个标签页
+  src/core/                protocol / bus / client / db（驱动拆分）/ home / alerts（parser+engine）/
+                           voice / avatar / native-avatar / models / model-import / market /
+                           ui-engine（format/address/table/chart）
   src/core/plugins/        zip / verify / permissions / runtime / manager
-  src/pages/console.js     控制台：历史 / 告警 / 设备 / 插件 / 市场 / 数据 / 后台
-  plugins/                 示例插件包与演示公钥
-server/                    bridge / admin / market / agent / store / start / selftest
+server/                    bridge / store / agent / admin / market / start / selftest
+  bridge/                  createBridge 实例 + 单连接会话
+  store/                   schema / helpers / security / json-store / sqlite / repos / facade
+  agent/                   llm / tools / rules / devices / text
+  admin/                   http / auth / live2d / routes/*
+  market/                  zip / keys / catalog / index
 android/
+  app/src/main/java/       MainActivity / ShellBridge / AppPermissions / KioskController /
+                           SystemIntents / AudioVad / AssetServer / ImportedModels /
+                           NativeStageRenderer / GhostService
   app/src/main/cpp/        Cubism Native 接入层（JNI、Delegate、Model、View、渲染）
   third_party/cubism/      Cubism SDK 5-r.5（Core / Framework / Common / shaders）
-  app/src/main/java/       MainActivity（原生层 + 透明 WebView）、com.live2d.demo 桥接类
 dist/                      APK
-docs/                      截图与验收对照
-tools/                     模型预处理、示例插件生成、E2E/无头浏览器检查脚本
+docs/                      截图、验收对照与 ARCHITECTURE.md
+tools/                     e2e / smoke / unit.test / check / 模型预处理 / 示例插件生成
 ```
 
 ## 7. 原生 Cubism 渲染层

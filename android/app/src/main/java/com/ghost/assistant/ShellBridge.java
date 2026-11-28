@@ -1,0 +1,210 @@
+package com.ghost.assistant;
+
+import android.webkit.JavascriptInterface;
+
+import com.live2d.demo.JniBridgeJava;
+
+/**
+ * WebView 的 GhostShell 桥：把 JS 调用分派给权限、Kiosk、系统设置、原生渲染与模型导入。
+ * 只做转发与参数校验，具体能力由各控制器实现。
+ */
+public class ShellBridge {
+
+    private final MainActivity host;
+    private final AppPermissions permissions;
+    private final KioskController kiosk;
+    private final SystemIntents intents;
+
+    ShellBridge(MainActivity host) {
+        this.host = host;
+        this.permissions = host.permissions();
+        this.kiosk = host.kiosk();
+        this.intents = new SystemIntents(host);
+    }
+
+    /* ---------------- 连接与版本 ---------------- */
+
+    @JavascriptInterface
+    public String defaultWsUrl() {
+        return host.getSharedPreferences("ghost", MainActivity.MODE_PRIVATE)
+                .getString("ws_url", "ws://10.0.2.2:8899/ws?token=ghost-demo");
+    }
+
+    @JavascriptInterface
+    public String appVersion() {
+        try {
+            return host.getPackageManager().getPackageInfo(host.getPackageName(), 0).versionName;
+        } catch (Exception error) {
+            return "";
+        }
+    }
+
+    @JavascriptInterface
+    public String platform() {
+        return "android-cubism-native";
+    }
+
+    @JavascriptInterface
+    public boolean nativeAvatar() {
+        return host.isNativeReady();
+    }
+
+    /* ---------------- 权限与系统设置 ---------------- */
+
+    @JavascriptInterface
+    public String permissionStatus() {
+        return permissions.statusJson(kiosk.isDeviceOwner(), kiosk.isEnabled());
+    }
+
+    @JavascriptInterface
+    public void requestAllPermissions() {
+        permissions.requestAll();
+    }
+
+    @JavascriptInterface
+    public void requestBackgroundLocation() {
+        permissions.requestBackgroundLocation();
+    }
+
+    @JavascriptInterface
+    public void openOverlaySettings() {
+        intents.openOverlaySettings();
+    }
+
+    @JavascriptInterface
+    public void openAllFilesSettings() {
+        intents.openAllFilesSettings();
+    }
+
+    @JavascriptInterface
+    public void requestBatteryExemption() {
+        intents.requestBatteryExemption();
+    }
+
+    @JavascriptInterface
+    public void openAppSettings() {
+        intents.openAppSettings();
+    }
+
+    @JavascriptInterface
+    public boolean enableKiosk() {
+        return kiosk.start();
+    }
+
+    @JavascriptInterface
+    public void disableKiosk() {
+        kiosk.stop();
+    }
+
+    /* ---------------- 原生形象 ---------------- */
+
+    @JavascriptInterface
+    public void setSpeaking(final boolean speaking) {
+        if (!host.isNativeReady()) return;
+        host.stageRenderer().post(() -> JniBridgeJava.nativeSetSpeaking(speaking));
+    }
+
+    @JavascriptInterface
+    public void setEmotion(final String emotion) {
+        if (!host.isNativeReady()) return;
+        final int value;
+        switch (emotion == null ? "" : emotion) {
+            case "happy": value = 1; break;
+            case "worried": value = 2; break;
+            case "alert": value = 3; break;
+            default: value = 0;
+        }
+        host.stageRenderer().post(() -> JniBridgeJava.nativeSetEmotion(value));
+    }
+
+    @JavascriptInterface
+    public void setParam(final String id, final float value) {
+        if (!host.isNativeReady() || id == null || id.isEmpty()) return;
+        host.stageRenderer().post(() -> JniBridgeJava.nativeSetParam(id, value));
+    }
+
+    @JavascriptInterface
+    public void setModel(final String directory) {
+        if (!host.isNativeReady() || directory == null || directory.isEmpty()) return;
+        host.stageRenderer().post(() -> JniBridgeJava.nativeSetModel(directory));
+    }
+
+    @JavascriptInterface
+    public void setModelPath(final String absoluteDirectory) {
+        if (!host.isNativeReady() || absoluteDirectory == null || absoluteDirectory.isEmpty()) return;
+        host.stageRenderer().post(() -> JniBridgeJava.nativeSetModelPath(absoluteDirectory));
+    }
+
+    @JavascriptInterface
+    public void tap(final float x, final float y) {
+        if (!host.isNativeReady()) return;
+        final float px = x * host.stageWidth();
+        final float py = y * host.stageHeight();
+        host.stageRenderer().requestTap(px, py);
+    }
+
+    /* ---------------- 运行时模型导入 ---------------- */
+
+    @JavascriptInterface
+    public boolean beginModelImport(String id) {
+        return ImportedModels.begin(host, id);
+    }
+
+    @JavascriptInterface
+    public boolean writeModelChunk(String id, String relative, String base64, boolean append) {
+        return ImportedModels.writeChunk(host, id, relative, base64, append);
+    }
+
+    @JavascriptInterface
+    public String finishModelImport(String id) {
+        String path = ImportedModels.finish(host, id);
+        if (!path.isEmpty() && host.isNativeReady()) {
+            host.stageRenderer().post(() -> JniBridgeJava.nativeSetModelPath(path));
+        }
+        return path;
+    }
+
+    @JavascriptInterface
+    public String importedModelPath(String id) {
+        return ImportedModels.path(host, id);
+    }
+
+    @JavascriptInterface
+    public boolean deleteImportedModel(String id) {
+        return ImportedModels.delete(host, id);
+    }
+
+    /* ---------------- 原生 VAD ---------------- */
+
+    @JavascriptInterface
+    public boolean startVoiceWatch() {
+        if (!permissions.has(android.Manifest.permission.RECORD_AUDIO)) {
+            permissions.requestMicrophone();
+            return false;
+        }
+        AudioVad vad = host.audioVad();
+        if (vad.isRunning()) return true;
+        return vad.start(new AudioVad.Listener() {
+            @Override
+            public void onLevel(float level) {
+                host.evaluateJsInPage("window.__ghostVoiceLevel&&window.__ghostVoiceLevel(" + level + ")");
+            }
+
+            @Override
+            public void onSpeechStart() {
+                host.evaluateJsInPage("window.__ghostVoice&&window.__ghostVoice('start')");
+                host.runOnUiThread(vad::stop);
+            }
+
+            @Override
+            public void onSpeechEnd() {
+                host.evaluateJsInPage("window.__ghostVoice&&window.__ghostVoice('end')");
+            }
+        });
+    }
+
+    @JavascriptInterface
+    public void stopVoiceWatch() {
+        host.audioVad().stop();
+    }
+}

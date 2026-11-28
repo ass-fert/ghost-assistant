@@ -1,0 +1,109 @@
+# 架构说明
+
+本仓库按「平台层 / 应用层 / 领域层 / 视图层」拆分，Web、服务端、Android 各自独立，
+同层模块只做一件事，跨层依赖通过显式参数或工厂注入。
+
+## 1. 分层与依赖方向
+
+```
+┌──────────────────────────── Web（平板 UI，零构建 ESM） ────────────────────────────┐
+│  main.js（组合根）                                                                  │
+│    ├─ app/*        设置、对话记录、播报、下行分发、动作、后台 RPC、告警接线          │
+│    ├─ ui/*         首页壳层、设备面板、字幕、设置弹层、确认框、toast、插件示例        │
+│    ├─ pages/console/*  控制台壳层 + 7 个标签页（history/alerts/devices/plugins/...） │
+│    ├─ core/*       协议、存储、家居、语音、形象、告警、插件、市场、uiSchema 引擎      │
+│    ├─ platform/*   浏览器 / Android GhostShell 适配                                  │
+│    └─ shared/*     DOM、服务地址、时间常量                                           │
+└────────────────────────────────────────────────────────────────────────────────────┘
+
+┌──────────────────────────── 服务端（Node ESM） ────────────────────────────────────┐
+│  start.mjs                                                                          │
+│    ├─ bridge/      createBridge() 实例：设备缓存、连接集合、RPC 等待表、单连接会话    │
+│    ├─ store/       schema / json/sqlite 驱动 / 按领域拆分的 repos / Store 门面        │
+│    ├─ agent/       llm 客户端、tools、rules、devices、text                            │
+│    ├─ admin/       http 基础件、auth（Basic/Cookie/CSRF/锁定）、routes/* 按资源路由   │
+│    ├─ market/      zip、keys、catalog（扫描/签名）、index（HTTP）                     │
+│    └─ selftest.mjs 36 项集成测试                                                     │
+└────────────────────────────────────────────────────────────────────────────────────┘
+
+┌──────────────────────────── Android（Java + C++） ─────────────────────────────────┐
+│  MainActivity          生命周期 + 视图层级（TextureView + 透明 WebView）              │
+│  ShellBridge           GhostShell JS 接口，只做转发                                  │
+│  AppPermissions        运行时权限与状态 JSON                                         │
+│  KioskController       Device Owner / Lock Task                                      │
+│  SystemIntents         系统设置页跳转                                                │
+│  AudioVad / AssetServer / ImportedModels / NativeStageRenderer / GhostService        │
+│  cpp/                  Cubism Native 接入（JNI、Delegate、Model、View、Manager…）     │
+└────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+依赖规则：
+
+- `core/` 不访问 DOM（`ui-engine` 除外，它本身就是渲染引擎），不读写 `localStorage`；
+- `core/` 之间只依赖 `protocol` / `bus` 等同层模块，不反向依赖 `app` / `ui`；
+- `ui/`、`pages/` 只通过构造参数拿依赖，不 import `db` 或 `main`；
+- `main.js` 是唯一组合根：创建实例、按顺序装配、启动；
+- 服务端 `startAdmin` 必须收到 `bridge` 实例，不再依赖模块级单例；
+- Android `ShellBridge` 不直接操作权限/Kiosk，交给对应控制器。
+
+## 2. Web 关键契约
+
+| 模块 | 职责 | 关键接口 |
+| --- | --- | --- |
+| `app/settings.js` | 设置默认值、迁移、持久化 | `loadSettings(platform)` / `persistSettings` |
+| `app/chat-log.js` | 消息合并与落库 | `createChatLog({ store, db, savedChat }).push` |
+| `app/speech.js` | 逐句播报队列、VAD 暂停/恢复 | `createSpeechQueue({ store, avatar, voice, platform })` |
+| `app/downlink.js` | WS 下行事件分发 | `createDownlinkHandler(deps).handle(message)` |
+| `app/actions.js` | 用户动作 | `createActions(deps)` → submitText/toggleMic/setModel/importModel |
+| `app/admin-rpc.js` | 后台 RPC 方法表 | `createAdminRpc(deps).handle(message)` |
+| `platform/index.js` | 平台适配 | `createPlatform(shell)` → 统一能力接口 |
+| `ui/index.js` | 首页壳层 | `createUI({ store, home, actions, toast, dialog, platform })` |
+| `pages/console/index.js` | 控制台路由 | `createConsole(ctx)`，标签页签名 `(ctx, body, nav)` |
+| `core/ui-engine.js` | uiSchema 渲染 | `renderUiPage(schema, ctx)` |
+
+控制台标签页契约：
+
+```js
+export async function renderXxx(ctx, body, nav) {
+  // ctx: { db, home, plugins, market, alerts, ui, actions }
+  // body: #console-body
+  // nav: { switchTab(tab), onCleanup(fn) }
+  return null; // 或 cleanup 函数
+}
+```
+
+## 3. 服务端关键契约
+
+| 模块 | 职责 | 关键接口 |
+| --- | --- | --- |
+| `bridge/index.js` | WS 桥实例 | `createBridge({ port, token, store, agent })` → `start/close/sendRpc/getRuntimeInfo` |
+| `store/index.js` | 数据层入口 | `openStore({ dataDir, engine })` → `Store` 门面 |
+| `store/repos/*` | 各表读写 | 纯函数 `(store, ...args)` |
+| `admin/index.js` | 后台装配 | `startAdmin({ port, store, password, bridge })` |
+| `admin/routes/*` | 按资源路由 | `(ctx, req, res, url, path) => boolean` |
+| `agent/index.js` | Agent 运行时 | `new Agent({ store, llm })` → `handleUtterance/handleAlert` |
+| `market/index.js` | 市场服务 | `startMarket({ port, store })` |
+
+`Store` 门面保留原有方法名（`getConfig` / `addChat` / `listDevices`…），内部委派给
+`store/repos/*`，因此测试与旧调用无需改动。
+
+## 4. 验证方式
+
+| 命令 | 覆盖 |
+| --- | --- |
+| `node --test tools/unit.test.mjs` | 告警 DSL、ZIP 读写、协议解析、平台适配、模型目录（11 项） |
+| `node server/selftest.mjs` | store 双后端、bridge、admin 鉴权/CSRF/RPC、market、agent（36 项） |
+| `node tools/e2e.mjs` | 启动 → 连接 → 对话 → 告警 → 插件安装 → 控制台历史 → 刷新恢复 |
+| `node tools/smoke.mjs` | 首页/设置/7 个控制台标签/插件 ui_page/ui-engine 全节点/确认框 |
+
+前置：`node server/serve.mjs web` 与 `node server/start.mjs` 已启动（e2e/smoke 需要）。
+
+## 5. 设计取舍
+
+- **零构建**：Web 直接用 ESM，模块图就是文件图，便于阅读与热改；代价是没有 tree-shaking 与压缩。
+- **Store 门面而非全面改造调用方**：60+ 个数据方法按领域拆到 repos，但保留门面方法名，
+  避免一次性改动 admin/bridge/agent/selftest 的大量调用点。
+- **bridge 实例化**：设备缓存、连接集合、RPC 等待表都挂在实例上，可以并行起多个桥；
+  `bridge.mjs` 仍保留单进程默认桥的便捷函数。
+- **Android 桥拆分**：`ShellBridge` 只做 JS ↔ 原生转发，权限/Kiosk/系统设置各自独立，
+  方便后续替换为 Compose 或其它宿主。
