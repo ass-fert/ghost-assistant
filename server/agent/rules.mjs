@@ -6,7 +6,7 @@ import {
   isHighRisk,
   isOn,
   listDevices,
-} from './devices.mjs';
+} from '../devices/index.mjs';
 
 export async function runRules(agent, text, ctx) {
   const utterance = String(text ?? '');

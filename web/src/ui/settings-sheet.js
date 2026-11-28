@@ -135,7 +135,7 @@ export function createSettingsSheet({ store, home, actions, toast, platform }) {
       </section>
 
       <p style="margin:4px 2px 0;font-size:10.5px;color:var(--ink-3);line-height:1.7">
-        幽灵 AI 管家 · <span id="app-version">v0.3.3</span><br />Cubism 原生渲染 + AstrBot 事件协议
+        幽灵 AI 管家 · <span id="app-version">Web 预览</span><br />Cubism 原生渲染 + AstrBot 事件协议
       </p>
     `;
 

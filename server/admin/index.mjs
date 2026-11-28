@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
-import { openStore, maskConfigObject } from '../store.mjs';
+import { maskConfigObject } from '../store/index.mjs';
 import { createAuth, SESSION_TTL_MS } from './auth.mjs';
 import { fail, sendJson, now } from './http.mjs';
 import { listLive2dModels } from './live2d.mjs';
@@ -50,8 +50,10 @@ function loadAdminHtml() {
 }
 
 export async function startAdmin(options = {}) {
-  const port = Number(options.port ?? process.env.ADMIN_PORT ?? DEFAULT_ADMIN_PORT);
-  const store = options.store ?? (await openStore());
+  if (!options.store) throw new Error('startAdmin 必须注入 store（资源生命周期由组合根负责）');
+  if (!options.password) throw new Error('startAdmin 必须显式提供后台密码');
+  const port = Number(options.port ?? DEFAULT_ADMIN_PORT);
+  const store = options.store;
   const bridge = options.bridge ?? null;
   const bridgeOnline = () => bridge?.isClientOnline?.() ?? false;
   const bridgeClients = () => bridge?.getClientCount?.() ?? 0;
@@ -61,7 +63,8 @@ export async function startAdmin(options = {}) {
     }
     return bridge.sendRpc(method, params, opts);
   };
-  const password = String(options.password ?? process.env.ADMIN_PASSWORD ?? 'ghost-admin');
+  const password = String(options.password);
+  const marketUrl = String(options.marketUrl ?? 'http://127.0.0.1:8091');
   const pageHtml = loadAdminHtml();
   const startedAt = now();
 
@@ -77,7 +80,7 @@ export async function startAdmin(options = {}) {
       store.saveMarketSource({
         id: 'official',
         name: '官方插件市场',
-        url: `http://127.0.0.1:${process.env.MARKET_PORT ?? 8091}`,
+        url: marketUrl,
         official: true,
       });
     } catch {

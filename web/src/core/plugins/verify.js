@@ -80,7 +80,10 @@ export async function evaluateTrust(manifest, trustKeys = {}, { devmode = false 
     return { trust: 'unsigned', verified: false, reason: `签名密钥 ${keyId ?? '未知'} 未导入`, keyId };
   }
   const valid = await verifyManifestSignature(manifest, key.pem);
-  if (!valid) return { trust: 'self_signed', verified: false, reason: '签名校验失败', keyId };
+  if (!valid) {
+    // 签名无效必须硬失败：不能被降级成 self_signed 继续安装。
+    return { trust: 'unsigned', verified: false, reason: '签名校验失败，按未签名插件处理', keyId };
+  }
   return {
     trust: key.official ? 'official' : 'self_signed',
     verified: true,
@@ -144,4 +147,24 @@ export async function verifyFileDigests(manifest, entries) {
     if (actual !== expected) return { ok: false, reason: `文件校验失败 ${name}` };
   }
   return { ok: true };
+}
+
+/**
+ * 已签名插件必须用 manifest.files 覆盖包内所有文件（manifest 自身除外）。
+ * 否则签名只覆盖清单、不覆盖可执行代码，等于没有校验代码来源。
+ *
+ * @param {object} manifest
+ * @param {Map<string, Uint8Array>} entries
+ */
+export function assertManifestCoverage(manifest, entries) {
+  const files = manifest.files;
+  if (!files || typeof files !== 'object' || Array.isArray(files) || !Object.keys(files).length) {
+    throw new Error('已签名插件必须在 manifest.files 中声明全部文件摘要');
+  }
+  for (const name of entries.keys()) {
+    if (name === 'manifest.json' || name === 'plugin.json') continue;
+    if (!Object.hasOwn(files, name)) {
+      throw new Error(`manifest.files 未覆盖 ${name}，拒绝安装`);
+    }
+  }
 }

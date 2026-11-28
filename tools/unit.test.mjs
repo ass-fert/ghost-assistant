@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { parseDuration, parseExpression, parseRule } from '../web/src/core/alerts.js';
-import { createZip, readZipEntries } from '../server/market.mjs';
+import { createZip, readZipEntries } from '../server/market/index.mjs';
 import { parseMessage } from '../web/src/core/protocol.js';
 import { createBrowserPlatform } from '../web/src/platform/browser.js';
 import { createAndroidPlatform } from '../web/src/platform/android.js';

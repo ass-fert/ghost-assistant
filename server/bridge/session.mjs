@@ -2,7 +2,7 @@
  * 单个平板端连接：协议上下行、风险确认、插件工具调用、Agent 上下文。
  * 所有共享状态都挂在 bridge 实例上，不再访问模块级变量。
  */
-import { splitSentences } from '../agent.mjs';
+import { splitSentences } from '../agent/index.mjs';
 
 const RISK_TIMEOUT_MS = 12000;
 const PLUGIN_TIMEOUT_MS = 5000;

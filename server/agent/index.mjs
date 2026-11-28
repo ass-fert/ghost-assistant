@@ -21,7 +21,7 @@ import {
   findDeviceId,
   listDevices,
   resolveDevice,
-} from './devices.mjs';
+} from '../devices/index.mjs';
 
 const SEVERITIES = new Set(['info', 'warning', 'critical']);
 
@@ -234,7 +234,6 @@ export class Agent {
   }
 }
 
-export { DEFAULT_CATALOG } from './devices.mjs';
 export { TOOL_DEFINITIONS, MAX_TOOL_CALLS, TOOL_TIMEOUT_MS } from './tools.mjs';
 export { splitSentences } from './text.mjs';
 export default Agent;

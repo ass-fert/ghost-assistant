@@ -1,5 +1,5 @@
 /**
- * 局域网后台 RPC 调度：server/admin.mjs 通过 WebSocket 下发 admin_request，
+ * 局域网后台 RPC 调度：server/admin/index.mjs 通过 WebSocket 下发 admin_request，
  * 这里把方法名映射到平板端能力（设备/插件/历史/告警/配置/备份）。
  */
 import { listModels, modelOf } from '../core/models.js';

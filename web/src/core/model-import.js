@@ -1,4 +1,4 @@
-import { readZip } from './plugins/zip.js';
+import { readZip } from './plugins/index.js';
 
 const CHUNK_BYTES = 192 * 1024; // 3 的倍数，base64 无填充问题
 const MAX_TOTAL = 120 * 1024 * 1024;

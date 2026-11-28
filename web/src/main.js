@@ -24,7 +24,7 @@ import { createToast } from './ui/toast.js';
 import { createConfirmDialog } from './ui/dialog.js';
 import { DIALOG, UPLINK, toEntity } from './core/protocol.js';
 import { db } from './core/db.js';
-import { PluginManager } from './core/plugins/manager.js';
+import { PluginManager } from './core/plugins/index.js';
 import { MarketClient } from './core/market.js';
 import { createConsole } from './pages/console/index.js';
 import { MODELS, DEFAULT_MODEL_ID, modelOf } from './core/models.js';

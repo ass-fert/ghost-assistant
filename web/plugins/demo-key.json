@@ -2,6 +2,6 @@
   "keyId": "demo-official",
   "name": "官方演示密钥",
   "official": true,
-  "pem": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEZj+uV0p1Q2YXrJoZ+cRWEDM2TXYc\n7P9agqIGfk3dI4QAqjDEmcwWKdn/pk+fbbpSF5WNI/EOCS8eWgU94BbOrw==\n-----END PUBLIC KEY-----\n",
-  "sha256": "625f0cac62597402f9188e03481dbca84525d8f6b19cfd2713f146a27327d6ec"
+  "pem": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEihK5Picns4GTUWoq616Fz9Pepf0R\n2fkO9YfUAs9d1GdkDFcy9DpulMhSWsOEH0ag7BAA6frmx45KyMHU0vWWIA==\n-----END PUBLIC KEY-----\n",
+  "sha256": "bbbf93b6822ba0515504207427bef6ee89639ed7c579a3081d528d6ef2ac66c9"
 }

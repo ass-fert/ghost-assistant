@@ -15,11 +15,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash, createPublicKey, generateKeyPairSync, verify } from 'node:crypto';
 import WebSocket from 'ws';
-import { openStore, hashPassword, verifyPassword } from './store.mjs';
-import { startBridge, closeBridge } from './bridge.mjs';
-import { startAdmin } from './admin.mjs';
-import { startMarket, createZip, readZipEntries } from './market.mjs';
-import { Agent } from './agent.mjs';
+import { openStore, hashPassword, verifyPassword } from './store/index.mjs';
+import { createBridge } from './bridge/index.mjs';
+import { startAdmin } from './admin/index.mjs';
+import { startMarket, createZip, readZipEntries } from './market/index.mjs';
+import { Agent } from './agent/index.mjs';
 
 const DAY = 24 * 60 * 60 * 1000;
 const sleep = (ms) => new Promise((resolvePromise) => setTimeout(resolvePromise, ms));
@@ -263,7 +263,8 @@ async function main() {
     });
 
     /* ------------------------------ 启动服务 ------------------------------ */
-    bridgeServer = await startBridge({ port: bridgePort, token, store, agent: new Agent({ store, llm: null }) });
+    bridgeServer = createBridge({ port: bridgePort, token, store, agent: new Agent({ store, llm: null }) });
+    await bridgeServer.start();
     adminServer = await startAdmin({ port: adminPort, store, password: adminPassword, bridge: bridgeServer });
     marketServer = await startMarket({ port: marketPort, marketDir, store });
 
@@ -733,7 +734,7 @@ async function main() {
       /* 忽略 */
     }
     try {
-      await closeBridge();
+      await bridgeServer?.close?.();
     } catch {
       /* 忽略 */
     }

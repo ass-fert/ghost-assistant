@@ -1,5 +1,5 @@
 import { readZip } from './zip.js';
-import { evaluateTrust, sha256Hex, verifyFileDigests, verifyRawSignature } from './verify.js';
+import { assertManifestCoverage, evaluateTrust, sha256Hex, verifyFileDigests, verifyRawSignature } from './verify.js';
 import { checkHostCall, parsePermissions } from './permissions.js';
 import { WasmSandbox } from './runtime.js';
 
@@ -118,6 +118,7 @@ export class PluginManager {
     if (trust.trust === 'unsigned' && (manifest.permissions ?? []).some((p) => p.startsWith('network:connect'))) {
       throw new Error('未签名插件不得申请 network:connect');
     }
+    if (trust.trust !== 'unsigned') assertManifestCoverage(manifest, entries);
     const digest = await verifyFileDigests(manifest, entries);
     if (!digest.ok) throw new Error(digest.reason);
 
@@ -185,6 +186,9 @@ export class PluginManager {
 
     const normalized = normalizeMarketManifest(manifest, keyId);
     this.#validateManifest(normalized);
+    if (normalized.type !== 'ui_page' || normalized.tools.length) {
+      throw new Error('市场包仅允许纯 UI 插件（type=ui_page 且不携带 tools）');
+    }
 
     const existing = this.records.get(normalized.id);
     if (existing && compareVersion(normalized.version, existing.version) <= 0) {

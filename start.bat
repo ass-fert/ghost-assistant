@@ -2,6 +2,19 @@
 chcp 65001 >nul
 cd /d "%~dp0"
 
+where node >nul 2>nul
+if errorlevel 1 (
+  echo [setup] 未找到 Node.js，请安装 22.5+（推荐 24）。
+  pause
+  exit /b 1
+)
+
+if not exist "node_modules\ws" (
+  echo [setup] 首次运行需要安装依赖：npm install
+  pause
+  exit /b 1
+)
+
 echo [1/2] 启动本地静态服务 (8099)...
 start "ghost-web" cmd /c "node server\serve.mjs web"
 

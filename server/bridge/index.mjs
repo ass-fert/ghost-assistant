@@ -6,11 +6,10 @@
  */
 import { createServer } from 'node:http';
 import { WebSocketServer } from 'ws';
-import { DEFAULT_CATALOG } from '../agent.mjs';
+import { DEFAULT_CATALOG } from '../devices/index.mjs';
 import { createSession } from './session.mjs';
 
 const ROOM_NAMES = { living_room: '客厅', bedroom: '卧室', entry: '玄关' };
-const DEFAULT_TOKEN = 'ghost-demo';
 const RPC_TIMEOUT_MS = 8000;
 
 const isOpen = (socket) => socket && socket.readyState === socket.OPEN;
@@ -77,12 +76,13 @@ function createHttpHandler(bridge) {
 }
 
 export function createBridge({
-  port = Number(process.env.BRIDGE_PORT ?? process.env.PORT ?? 8899),
-  token = String(process.env.TOKEN ?? DEFAULT_TOKEN),
+  port = 8899,
+  token = '',
   store = null,
   agent = null,
   logger = console,
 } = {}) {
+  if (!token) throw new Error('createBridge 必须显式提供 token（由配置层注入）');
   const bridge = {
     port: Number(port),
     token: String(token),
@@ -123,7 +123,7 @@ export function createBridge({
 
   bridge.getRuntimeInfo = () => ({
     port: bridge.port,
-    token: bridge.token,
+    tokenConfigured: Boolean(bridge.token),
     clients: bridge.getClientCount(),
     devices: bridge.devices.size,
     startedAt: bridge.startedAt,
@@ -216,8 +216,8 @@ export function createBridge({
 
     bridge.http = http;
     bridge.wss = wss;
-    bridge.log(`ws://0.0.0.0:${bridge.port}/ws?token=${bridge.token}`);
-    bridge.log(`http://0.0.0.0:${bridge.port}/api/health?token=${bridge.token}`);
+    bridge.log(`ws://0.0.0.0:${bridge.port}/ws`);
+    bridge.log(`http://0.0.0.0:${bridge.port}/api/health`);
     return { port: bridge.port, http, wss };
   };
 

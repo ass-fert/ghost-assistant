@@ -29,41 +29,7 @@ const privatePem = privateKey.export({ type: 'pkcs8', format: 'pem' });
 writeFileSync(new URL('./demo-private.pem', import.meta.url), privatePem);
 writeFileSync(`${OUT_PLUGIN}/demo-public.pem`, publicPem);
 
-/* ---------- 3. manifest ---------- */
-const manifest = {
-  id: 'demo.night',
-  name: '夜晚助眠',
-  version: '1.0.0',
-  apiVersion: 1,
-  type: 'ui_page',
-  description: '示例插件：床头灯渐暗 + 室温曲线 + 一个 WASM 工具',
-  permissions: ['device:control:*', 'device:state:*', 'storage:read', 'storage:write'],
-  entry: { ui: 'ui/page.json', wasm: 'plugin.wasm' },
-  tools: [
-    {
-      name: 'answer',
-      description: '示例工具，返回固定的演示结果',
-      parameters: { type: 'object', properties: {} },
-      riskLevel: 'low',
-    },
-  ],
-  keyId: 'demo-official',
-};
-
-const stable = (value) => {
-  if (Array.isArray(value)) return `[${value.map(stable).join(',')}]`;
-  if (value && typeof value === 'object') {
-    return `{${Object.keys(value).sort().map((k) => `${JSON.stringify(k)}:${stable(value[k])}`).join(',')}}`;
-  }
-  return JSON.stringify(value);
-};
-
-const signature = sign('sha256', Buffer.from(stable(manifest)), {
-  key: privatePem,
-  dsaEncoding: 'ieee-p1363',
-}).toString('base64');
-manifest.signature = signature;
-
+/* ---------- 3. 页面与文件摘要 ---------- */
 const ui = {
   type: 'page',
   schemaVersion: 1,
@@ -82,8 +48,50 @@ const ui = {
     { type: 'button', title: '切换客厅主灯', action: 'device://light_living_01/power' },
   ],
 };
+const uiJson = JSON.stringify(ui, null, 2);
+const sha256 = (data) => createHash('sha256').update(data).digest('hex');
+const files = {
+  'ui/page.json': sha256(Buffer.from(uiJson)),
+  'plugin.wasm': sha256(Buffer.from(wasm)),
+};
 
-/* ---------- 4. ZIP ---------- */
+/* ---------- 4. manifest ---------- */
+const manifest = {
+  id: 'demo.night',
+  name: '夜晚助眠',
+  version: '1.0.0',
+  apiVersion: 1,
+  type: 'ui_page',
+  description: '示例插件：床头灯渐暗 + 室温曲线 + 一个 WASM 工具',
+  permissions: ['device:control:*', 'device:state:*', 'storage:read', 'storage:write'],
+  entry: { ui: 'ui/page.json', wasm: 'plugin.wasm' },
+  tools: [
+    {
+      name: 'answer',
+      description: '示例工具，返回固定的演示结果',
+      parameters: { type: 'object', properties: {} },
+      riskLevel: 'low',
+    },
+  ],
+  files,
+  keyId: 'demo-official',
+};
+
+const stable = (value) => {
+  if (Array.isArray(value)) return `[${value.map(stable).join(',')}]`;
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value).sort().map((k) => `${JSON.stringify(k)}:${stable(value[k])}`).join(',')}}`;
+  }
+  return JSON.stringify(value);
+};
+
+const signature = sign('sha256', Buffer.from(stable(manifest)), {
+  key: privatePem,
+  dsaEncoding: 'ieee-p1363',
+}).toString('base64');
+manifest.signature = signature;
+
+/* ---------- 5. ZIP ---------- */
 const crcTable = new Uint32Array(256).map((_, n) => {
   let c = n;
   for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
@@ -147,7 +155,7 @@ function zip(files) {
 
 const zipBytes = zip({
   'manifest.json': JSON.stringify(manifest, null, 2),
-  'ui/page.json': JSON.stringify(ui, null, 2),
+  'ui/page.json': uiJson,
   'plugin.wasm': wasm,
 });
 writeFileSync(`${OUT_PLUGIN}/demo-night.zip`, zipBytes);

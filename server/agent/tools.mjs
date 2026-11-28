@@ -6,7 +6,7 @@ import {
   isHighRisk,
   listDevices,
   resolveDevice,
-} from './devices.mjs';
+} from '../devices/index.mjs';
 
 export const MAX_TOOL_CALLS = 5;
 export const TOOL_TIMEOUT_MS = 5000;

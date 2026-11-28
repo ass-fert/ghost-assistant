@@ -17,13 +17,17 @@
 └────────────────────────────────────────────────────────────────────────────────────┘
 
 ┌──────────────────────────── 服务端（Node ESM） ────────────────────────────────────┐
-│  start.mjs                                                                          │
-│    ├─ bridge/      createBridge() 实例：设备缓存、连接集合、RPC 等待表、单连接会话    │
+│  start.mjs（CLI：配置、信号、退出码）                                                 │
+│    ├─ config.mjs   唯一 process.env 入口：端口/TOKEN/密码/目录/LLM 校验                │
+│    ├─ app.mjs      组合根：创建资源、启动失败回滚、统一关闭                            │
+│    ├─ kernel/      结构化日志                                                        │
+│    ├─ devices/     设备目录、风险判定、名称解析（无内部依赖）                          │
 │    ├─ store/       schema / json/sqlite 驱动 / 按领域拆分的 repos / Store 门面        │
-│    ├─ agent/       llm 客户端、tools、rules、devices、text                            │
+│    ├─ agent/       llm 客户端、tools、rules、text                                     │
+│    ├─ bridge/      createBridge() 实例：设备缓存、连接集合、RPC 等待表、单连接会话     │
 │    ├─ admin/       http 基础件、auth（Basic/Cookie/CSRF/锁定）、routes/* 按资源路由   │
 │    ├─ market/      zip、keys、catalog（扫描/签名）、index（HTTP）                     │
-│    └─ selftest.mjs 36 项集成测试                                                     │
+│    └─ selftest.mjs 36 项集成测试（自建 store/端口，不经过 start.mjs）                 │
 └────────────────────────────────────────────────────────────────────────────────────┘
 
 ┌──────────────────────────── Android（Java + C++） ─────────────────────────────────┐
@@ -43,8 +47,12 @@
 - `core/` 之间只依赖 `protocol` / `bus` 等同层模块，不反向依赖 `app` / `ui`；
 - `ui/`、`pages/` 只通过构造参数拿依赖，不 import `db` 或 `main`；
 - `main.js` 是唯一组合根：创建实例、按顺序装配、启动；
-- 服务端 `startAdmin` 必须收到 `bridge` 实例，不再依赖模块级单例；
+- 服务端领域模块不读 `process.env`、不创建其它领域；配置只来自 `config.mjs`，由 `app.mjs` 注入；
+- `startAdmin` 必须收到 `store` 与 `bridge` 实例，不再依赖模块级单例或自行 `openStore`；
 - Android `ShellBridge` 不直接操作权限/Kiosk，交给对应控制器。
+
+以上规则由 `node tools/boundary.mjs` 在 CI 中强制检查，而非仅靠文档约定；
+矩阵、公共入口与新增模块流程见 [MODULES.md](MODULES.md)。
 
 ## 2. Web 关键契约
 
@@ -91,12 +99,14 @@ export async function renderXxx(ctx, body, nav) {
 
 | 命令 | 覆盖 |
 | --- | --- |
-| `node --test tools/unit.test.mjs` | 告警 DSL、ZIP 读写、协议解析、平台适配、模型目录（11 项） |
-| `node server/selftest.mjs` | store 双后端、bridge、admin 鉴权/CSRF/RPC、market、agent（36 项） |
+| `npm run boundary` | 分层矩阵、公共入口、循环依赖、未声明依赖、兼容壳 |
+| `npm run test:unit` | 告警 DSL、ZIP、协议、平台、模型目录、插件验签、配置（30 项） |
+| `npm run test:integration` | store 双后端、bridge、admin 鉴权/CSRF/RPC、market、agent（36 项） |
+| `npm test` | 以上三项，CI 必跑 |
 | `node tools/e2e.mjs` | 启动 → 连接 → 对话 → 告警 → 插件安装 → 控制台历史 → 刷新恢复 |
 | `node tools/smoke.mjs` | 首页/设置/7 个控制台标签/插件 ui_page/ui-engine 全节点/确认框 |
 
-前置：`node server/serve.mjs web` 与 `node server/start.mjs` 已启动（e2e/smoke 需要）。
+前置：`npm run web` 与 `npm start` 已启动（e2e/smoke 需要，且依赖本机 Edge，不属于 CI）。
 
 ## 5. 设计取舍
 
@@ -104,6 +114,11 @@ export async function renderXxx(ctx, body, nav) {
 - **Store 门面而非全面改造调用方**：60+ 个数据方法按领域拆到 repos，但保留门面方法名，
   避免一次性改动 admin/bridge/agent/selftest 的大量调用点。
 - **bridge 实例化**：设备缓存、连接集合、RPC 等待表都挂在实例上，可以并行起多个桥；
-  `bridge.mjs` 仍保留单进程默认桥的便捷函数。
+  兼容壳 `bridge.mjs` 已删除，`createBridge()` 是唯一构造入口。
 - **Android 桥拆分**：`ShellBridge` 只做 JS ↔ 原生转发，权限/Kiosk/系统设置各自独立，
   方便后续替换为 Compose 或其它宿主。
+- **规则可执行**：模块边界交给 `tools/boundary.mjs`，而不是只写在文档里；代价是新增模块需要登记矩阵。
+- **组合根集中**：`config.mjs` + `app.mjs` 收口环境与生命周期；代价是领域函数签名变长，
+  测试必须显式注入依赖（这正是 selftest 能并行起多套服务的原因）。
+- **插件签名硬失败**：坏签名不再降级、`manifest.files` 必填；代价是旧签名包必须重签，
+  仓库内示例包已用新流程重新生成。

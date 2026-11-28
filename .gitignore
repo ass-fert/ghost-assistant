@@ -8,11 +8,15 @@ android/emu.log
 android/keystore/*.jks
 android/keystore/*.keystore
 *.log
+.env
+.env.*
+dist/
 tools/*.png
 tools/steps*.json
 tools/wasm/demo-private.pem
 tools/wasm/node_modules/
 market/keys/
+market/index/
 server/data/
 .DS_Store
 Thumbs.db

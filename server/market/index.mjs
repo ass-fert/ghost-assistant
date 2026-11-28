@@ -20,6 +20,8 @@ import {
   scanPackages,
 } from './catalog.mjs';
 
+export { createZip, readZipEntries } from './zip.mjs';
+
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const DEFAULT_MARKET_DIR = resolve(HERE, '..', '..', 'market');
 
@@ -43,7 +45,7 @@ const fail = (res, status, code, message) => sendJson(res, status, { error: { co
  * @param {object} options { port, marketDir, store }
  */
 export async function startMarket(options = {}) {
-  const marketDir = resolve(options.marketDir ?? process.env.MARKET_DIR ?? DEFAULT_MARKET_DIR);
+  const marketDir = resolve(options.marketDir ?? DEFAULT_MARKET_DIR);
   const packagesDir = join(marketDir, 'packages');
   const keysDir = join(marketDir, 'keys');
   const indexDir = join(marketDir, 'index');

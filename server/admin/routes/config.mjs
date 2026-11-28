@@ -1,5 +1,5 @@
 /** 配置保存与开发者模式开关。 */
-import { maskConfigObject, isSensitiveKey } from '../../store.mjs';
+import { maskConfigObject, isSensitiveKey } from '../../store/index.mjs';
 import { fail, readJson, sendJson } from '../http.mjs';
 
 export async function configRoutes(ctx, req, res, url, path) {
