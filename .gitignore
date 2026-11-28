@@ -16,3 +16,4 @@ market/keys/
 server/data/
 .DS_Store
 Thumbs.db
+android/app/.cxx/

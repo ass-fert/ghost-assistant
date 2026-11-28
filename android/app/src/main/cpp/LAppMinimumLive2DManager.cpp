@@ -167,9 +167,8 @@ void LAppMinimumLive2DManager::OnUpdate() const
     // モデル1体描画前コール
     LAppMinimumDelegate::GetInstance()->GetView()->PreModelDraw(*model);
 
-    // 外部（JS ブリッジ）からのパラメータ上書きを適用
-    LAppMinimumDelegate::GetInstance()->ApplyOverrides(model->GetModel());
-
+    // 参数覆盖（待机动画 / JS 桥）已在 LAppMinimumModel::Update() 内、
+    // LoadParameters 之后应用，这里不再重复调用。
     model->Update();
     model->Draw(projection);///< 参照渡しなのでprojectionは変質する
 

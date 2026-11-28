@@ -331,6 +331,10 @@ void LAppMinimumModel::Update()
     _model->SaveParameters(); // 状態を保存
     //-----------------------------------------------------------------
 
+    // 程序化待机 / JS 参数覆盖：必须在 LoadParameters（上一帧存档）之后应用，
+    // 否则每帧都会被存档值覆盖，待机参数等于从未生效。
+    LAppMinimumDelegate::GetInstance()->ApplyOverrides(_model);
+
     _updateScheduler.OnLateUpdate(_model, deltaTimeSeconds);
 
     _model->Update();
