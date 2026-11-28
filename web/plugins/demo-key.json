@@ -1,0 +1,7 @@
+{
+  "keyId": "demo-official",
+  "name": "官方演示密钥",
+  "official": true,
+  "pem": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEZj+uV0p1Q2YXrJoZ+cRWEDM2TXYc\n7P9agqIGfk3dI4QAqjDEmcwWKdn/pk+fbbpSF5WNI/EOCS8eWgU94BbOrw==\n-----END PUBLIC KEY-----\n",
+  "sha256": "625f0cac62597402f9188e03481dbca84525d8f6b19cfd2713f146a27327d6ec"
+}

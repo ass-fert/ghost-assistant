@@ -1,0 +1,73 @@
+/**
+ * 原生 Cubism 渲染桥（Android 外壳内使用）。
+ * 与 Web 版 Avatar 保持同一组方法，main.js 可以无感切换。
+ */
+const bridge = () => window.GhostShell;
+
+export class NativeAvatar {
+  constructor() {
+    this.ready = true;
+    this.maintenance = false;
+    this.native = true;
+    this.timers = [];
+  }
+
+  async init() {
+    return this;
+  }
+
+  layout() {}
+
+  async switchModel(directory) {
+    /* 原生模型切换由外壳负责 */
+    if (directory) bridge()?.setModel?.(directory);
+  }
+
+  setModel(directory) {
+    bridge()?.setModel?.(directory);
+  }
+
+  setSpeaking(active) {
+    bridge()?.setSpeaking?.(Boolean(active));
+  }
+
+  setEmotion(emotion) {
+    bridge()?.setEmotion?.(emotion ?? 'neutral');
+  }
+
+  setParam(key, value) {
+    bridge()?.setParam?.(key, Number(value) || 0);
+  }
+
+  setMaintenance(flag) {
+    this.maintenance = Boolean(flag);
+  }
+
+  playMotion(motionId) {
+    for (const timer of this.timers) clearTimeout(timer);
+    this.timers = [];
+    const set = (key, value, delay) => {
+      this.timers.push(setTimeout(() => this.setParam(key, value), delay));
+    };
+    switch (motionId) {
+      case 'nod':
+        set('ParamAngleY', -7, 0); set('ParamAngleY', 5, 260); set('ParamAngleY', 0, 560);
+        break;
+      case 'tilt':
+        set('ParamAngleZ', 9, 0); set('ParamAngleZ', 0, 700);
+        break;
+      case 'shake':
+        set('ParamAngleX', -8, 0); set('ParamAngleX', 8, 180); set('ParamAngleX', 0, 420);
+        break;
+      case 'surprise':
+        set('ParamAngleY', -6, 0); set('ParamAngleY', 0, 500);
+        break;
+      default:
+        break;
+    }
+  }
+
+  tap(x, y) {
+    bridge()?.tap?.(Number(x) || 0.5, Number(y) || 0.5);
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "ghost.example.lighting@1.0.0": {
+    "packageSha256": "1f81f85e7085c8a9dc936d868b290bc1ed048091591f0989588d3f5cfdf929e5",
+    "manifestSha256": "49ce1127c909ce910edeb313ef536a324dea309c446d03e1dce165ffed68def1",
+    "signature": "MEUCIHUb+ZvZVPkzwMipdIxw1Yenn9UUFReUUSzD3k2IZ4DnAiEA++2NDM5X1/gJ1a2YOwFXR9LN0O8H/SkwxBn+EVh8Xao=",
+    "keyId": "mk_d0479a5e6d1ffb9f",
+    "signedAt": "2026-11-27T21:14:08.586Z"
+  }
+}

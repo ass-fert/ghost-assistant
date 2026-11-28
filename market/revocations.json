@@ -1,0 +1,11 @@
+{
+  "revoked": [
+    {
+      "id": "ghost.example.legacy",
+      "version": "0.8.0",
+      "reason": "示例：旧版本存在权限越界，已停止分发",
+      "revokedAt": "2026-01-01T00:00:00.000Z"
+    }
+  ],
+  "updatedAt": "2026-11-27T21:14:08.586Z"
+}

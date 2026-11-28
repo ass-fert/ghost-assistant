@@ -1,0 +1,228 @@
+import { DIALOG } from './protocol.js';
+
+/**
+ * 语音链路（对应 :voice 原型简化版）：
+ * - TTS：Web Speech Synthesis，失败时按文本长度模拟播报时长，保证演示闭环
+ * - ASR：Web Speech Recognition，不支持时退回文字输入
+ * 状态变化通过 onState 抛给上层（对话框状态机）。
+ */
+export class VoiceIO {
+  constructor({ onState, onPartial, onFinal, onLevel }) {
+    this.onState = onState ?? (() => {});
+    this.onPartial = onPartial ?? (() => {});
+    this.onFinal = onFinal ?? (() => {});
+    this.onLevel = onLevel ?? (() => {});
+    this.recognition = null;
+    this.speaking = false;
+    this.listening = false;
+    this.voice = null;
+    this.stream = null;
+    this.audioContext = null;
+    this.meterTimer = null;
+    this.#pickVoice();
+    if (window.speechSynthesis) {
+      window.speechSynthesis.addEventListener?.('voiceschanged', () => this.#pickVoice());
+    }
+  }
+
+  get asrSupported() {
+    return Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
+  }
+
+  get ttsSupported() {
+    return Boolean(window.speechSynthesis);
+  }
+
+  /**
+   * 音频路由器：同一时刻只允许一路占用麦克风（对应 :voice 的 AudioRouter）。
+   * 开启回声消除 / 噪声抑制，并把音量电平抛给 UI 做收音反馈。
+   */
+  async startMeter() {
+    if (this.stream) return;
+    if (!navigator.mediaDevices?.getUserMedia) return;
+    try {
+      this.stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+      this.audioContext = new (window.AudioContext || window.webkitAudioContext)();
+      const source = this.audioContext.createMediaStreamSource(this.stream);
+      const analyser = this.audioContext.createAnalyser();
+      analyser.fftSize = 512;
+      source.connect(analyser);
+      const buffer = new Uint8Array(analyser.frequencyBinCount);
+      const tick = () => {
+        analyser.getByteTimeDomainData(buffer);
+        let sum = 0;
+        for (const value of buffer) {
+          const normalized = (value - 128) / 128;
+          sum += normalized * normalized;
+        }
+        const rms = Math.sqrt(sum / buffer.length);
+        this.onLevel(Math.min(1, rms * 6));
+        this.meterTimer = requestAnimationFrame(tick);
+      };
+      tick();
+    } catch (error) {
+      console.info('[voice] 麦克风不可用', error.message);
+      this.stream = null;
+    }
+  }
+
+  stopMeter() {
+    cancelAnimationFrame(this.meterTimer);
+    this.meterTimer = null;
+    this.stream?.getTracks().forEach((track) => track.stop());
+    this.stream = null;
+    this.audioContext?.close?.().catch(() => {});
+    this.audioContext = null;
+    this.onLevel(0);
+  }
+
+  #pickVoice() {
+    const voices = window.speechSynthesis?.getVoices?.() ?? [];
+    this.voice = voices.find((v) => /zh[-_]CN/i.test(v.lang) && /female|女|Xiaoxiao|Huihui|Yaoyao/i.test(v.name))
+      ?? voices.find((v) => /zh[-_]CN/i.test(v.lang))
+      ?? voices.find((v) => /^zh/i.test(v.lang))
+      ?? null;
+  }
+
+  /** 播报一句话，resolve 于播报结束（或模拟结束）。 */
+  speak(text) {
+    this.stopSpeaking();
+    this.stopMeter();
+    this.speaking = true;
+    this.onState(DIALOG.SPEAKING);
+
+    const simulated = () => new Promise((resolve) => {
+      const duration = Math.min(9000, Math.max(1200, text.length * 165));
+      this.simulateTimer = window.setTimeout(() => {
+        this.speaking = false;
+        resolve();
+      }, duration);
+    });
+
+    if (!this.ttsSupported) return simulated();
+
+    return new Promise((resolve) => {
+      let settled = false;
+      let started = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        this.speaking = false;
+        clearTimeout(this.startGuard);
+        clearTimeout(this.simulateTimer);
+        resolve();
+      };
+
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.lang = 'zh-CN';
+      utterance.rate = 1.02;
+      utterance.pitch = 1.04;
+      utterance.volume = 1;
+      if (this.voice) utterance.voice = this.voice;
+
+      utterance.onstart = () => {
+        started = true;
+        clearTimeout(this.startGuard);
+      };
+      utterance.onend = finish;
+      utterance.onerror = finish;
+
+      this.simulateTimer = window.setTimeout(finish, Math.min(20000, Math.max(2500, text.length * 260)) + 4000);
+      this.startGuard = window.setTimeout(() => {
+        // 浏览器没有可用语音时不会触发 onstart，按句长模拟，保持嘴型与状态机运行
+        if (!started) finish();
+      }, 900);
+
+      try {
+        window.speechSynthesis.speak(utterance);
+      } catch {
+        finish();
+      }
+    });
+  }
+
+  stopSpeaking() {
+    this.speaking = false;
+    clearTimeout(this.simulateTimer);
+    if (this.ttsSupported) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        /* noop */
+      }
+    }
+  }
+
+  /** 开始一次收音，返回最终文本；不支持或失败返回 null。 */
+  listen() {
+    if (this.listening) return Promise.resolve(null);
+    const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!Recognition) return Promise.resolve(null);
+
+    return new Promise((resolve) => {
+      const recognition = new Recognition();
+      this.recognition = recognition;
+      recognition.lang = 'zh-CN';
+      recognition.interimResults = true;
+      recognition.continuous = false;
+      recognition.maxAlternatives = 1;
+
+      let finalText = '';
+      let done = false;
+      const finish = (value) => {
+        if (done) return;
+        done = true;
+        this.listening = false;
+        this.recognition = null;
+        this.stopMeter();
+        clearTimeout(timeout);
+        resolve(value);
+      };
+
+      recognition.onstart = () => {
+        this.listening = true;
+        this.onState(DIALOG.LISTENING);
+      };
+      recognition.onresult = (event) => {
+        let interim = '';
+        for (let i = event.resultIndex; i < event.results.length; i += 1) {
+          const result = event.results[i];
+          if (result.isFinal) finalText += result[0].transcript;
+          else interim += result[0].transcript;
+        }
+        if (interim) this.onPartial(interim);
+      };
+      recognition.onerror = () => finish(null);
+      recognition.onend = () => {
+        this.listening = false;
+        finish(finalText.trim() || null);
+      };
+
+      const timeout = window.setTimeout(() => {
+        try {
+          recognition.stop();
+        } catch {
+          /* noop */
+        }
+        finish(finalText.trim() || null);
+      }, 9000);
+
+      try {
+        this.startMeter();
+        recognition.start();
+      } catch {
+        finish(null);
+      }
+    });
+  }
+
+  stopListening() {
+    try {
+      this.recognition?.stop();
+    } catch {
+      /* noop */
+    }
+  }
+}

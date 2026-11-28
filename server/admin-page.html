@@ -1,0 +1,403 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>幽灵管家 · 局域网后台</title>
+<style>
+  :root{--purple:#6c5ce7;--soft:#efecff;--ink:#2f2a3d;--muted:#8a839c;--line:#e8e4f2;--bg:#f6f4fb;--card:#fff;--ok:#2e9e6b;--warn:#d98324;--danger:#d64545}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei","PingFang SC",sans-serif}
+  button,input,select,textarea{font:inherit;color:inherit}
+  button{cursor:pointer}
+  .hidden{display:none!important}
+  .muted{color:var(--muted);font-size:12px}
+  .login{min-height:100vh;display:flex;align-items:center;justify-content:center;background:radial-gradient(circle at 20% 10%,#efeaff 0,transparent 45%),radial-gradient(circle at 90% 80%,#e7f6ff 0,transparent 40%),var(--bg)}
+  .login-card{width:360px;background:var(--card);border:1px solid var(--line);border-radius:20px;padding:30px 26px;box-shadow:0 24px 60px rgba(92,74,191,.12)}
+  .logo{width:44px;height:44px;border-radius:14px;background:linear-gradient(135deg,var(--purple),#a08cff);color:#fff;font-weight:700;font-size:20px;display:flex;align-items:center;justify-content:center;margin-bottom:14px}
+  .login-card h1{font-size:19px;margin:0 0 4px}
+  .login-card input{width:100%;margin:16px 0 12px}
+  .error{color:var(--danger);font-size:12px;min-height:18px;margin:8px 0 0}
+  input,select,textarea{background:#fbfaff;border:1px solid var(--line);border-radius:10px;padding:9px 12px;outline:none}
+  input:focus,select:focus,textarea:focus{border-color:#b9abff;background:#fff}
+  .app{display:grid;grid-template-columns:210px 1fr;min-height:100vh}
+  aside{background:rgba(255,255,255,.72);border-right:1px solid var(--line);padding:22px 12px;position:sticky;top:0;height:100vh}
+  .brand{display:flex;align-items:center;gap:9px;font-weight:600;font-size:15px;padding:0 10px 18px}
+  .brand span:first-child{width:26px;height:26px;border-radius:9px;background:var(--purple);color:#fff;display:grid;place-items:center;font-size:13px}
+  .tab{display:block;width:100%;text-align:left;border:0;background:transparent;border-radius:10px;padding:9px 12px;margin-bottom:2px;color:var(--ink)}
+  .tab:hover{background:#f4f1ff}
+  .tab.active{background:var(--soft);color:var(--purple);font-weight:600}
+  main{padding:26px 30px;min-width:0}
+  header.top{display:flex;align-items:center;justify-content:space-between;margin-bottom:20px}
+  header.top h1{font-size:21px;margin:0}
+  .pill{display:inline-flex;align-items:center;gap:6px;padding:5px 11px;border-radius:999px;background:#fff;border:1px solid var(--line);font-size:12px}
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--warn)}
+  .dot.ok{background:var(--ok)}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:18px}
+  .stat{background:#fff;border:1px solid var(--line);border-radius:16px;padding:14px 16px}
+  .stat .value{font-size:24px;font-weight:650;line-height:1.3}
+  .stat .label{font-size:11px;color:var(--muted)}
+  .panel{background:#fff;border:1px solid var(--line);border-radius:18px;padding:18px;margin-bottom:16px}
+  .panel h2{font-size:14px;margin:0 0 12px;display:flex;align-items:center;justify-content:space-between}
+  table{width:100%;border-collapse:collapse;font-size:12.5px}
+  th{text-align:left;color:var(--muted);font-weight:500;padding:8px;border-bottom:1px solid var(--line);white-space:nowrap}
+  td{padding:8px;border-bottom:1px solid #f3f0fa;vertical-align:middle}
+  .btn{height:31px;padding:0 12px;border-radius:9px;border:1px solid var(--line);background:#fff;font-size:12px}
+  .btn:hover{border-color:#c9bcff;color:var(--purple)}
+  .btn.primary{background:var(--purple);border-color:var(--purple);color:#fff}
+  .btn.primary:hover{background:#5b4bd6;color:#fff}
+  .btn.danger{color:var(--danger)}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  .badge{display:inline-block;padding:1px 8px;border-radius:999px;font-size:10px;background:var(--soft);color:var(--purple)}
+  .badge.ok{background:#e8f7ef;color:var(--ok)}
+  .badge.warn{background:#fdf1e3;color:var(--warn)}
+  .badge.danger{background:#fdeaea;color:var(--danger)}
+  textarea{width:100%;min-height:120px;font-family:ui-monospace,Consolas,monospace;font-size:11.5px}
+  pre{background:#faf8ff;border:1px solid var(--line);border-radius:12px;padding:12px;font-size:11.5px;overflow:auto;max-height:300px;margin:0}
+  .field{display:flex;flex-direction:column;gap:6px;font-size:12px;color:var(--muted)}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  @media(max-width:820px){.app{grid-template-columns:1fr}aside{position:static;height:auto;display:flex;flex-wrap:wrap;gap:4px}.brand{width:100%}}
+</style>
+</head>
+<body>
+<div class="login" id="login">
+  <form class="login-card" id="login-form" autocomplete="off">
+    <div class="logo">幽</div>
+    <h1>幽灵管家 · 后台</h1>
+    <p class="muted" style="margin:0">平板端设备、插件、告警与数据管理</p>
+    <label class="field">后台密码
+      <input id="login-password" type="password" placeholder="默认 ghost-admin" autocomplete="current-password">
+    </label>
+    <button class="btn primary" style="width:100%" type="submit">登录</button>
+    <p class="error" id="login-error"></p>
+    <p class="muted" style="margin:6px 0 0">Basic 鉴权 + HttpOnly 会话 Cookie；失败 5 次锁定 5 分钟。</p>
+  </form>
+</div>
+
+<div class="app hidden" id="app">
+  <aside>
+    <div class="brand"><span>幽</span><span>幽灵管家</span></div>
+    <button class="tab active" data-section="dashboard">概览</button>
+    <button class="tab" data-section="devices">设备</button>
+    <button class="tab" data-section="plugins">插件</button>
+    <button class="tab" data-section="alerts">告警</button>
+    <button class="tab" data-section="memory">记忆</button>
+    <button class="tab" data-section="audit">审计与日志</button>
+    <button class="tab" data-section="config">配置</button>
+    <button class="tab" data-section="backup">备份</button>
+  </aside>
+  <main>
+    <header class="top">
+      <h1 id="page-title">概览</h1>
+      <div class="row">
+        <span class="pill"><span class="dot" id="conn-dot"></span><span id="conn-text">检查连接…</span></span>
+        <button class="btn" id="refresh">刷新</button>
+        <button class="btn" id="logout">退出</button>
+      </div>
+    </header>
+    <div id="view"></div>
+  </main>
+</div>
+
+<script>
+const state = { csrf: '', section: 'dashboard' };
+
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const badge = (text, tone = '') => `<span class="badge ${tone}">${esc(text)}</span>`;
+const when = (ts) => (ts ? new Date(Number(ts)).toLocaleString('zh-CN', { hour12: false }) : '—');
+
+async function api(path, options = {}) {
+  const response = await fetch(path, { credentials: 'include', ...options });
+  if (!response.ok) {
+    let message = `HTTP ${response.status}`;
+    try { message = (await response.json()).error?.message ?? message; } catch { /* noop */ }
+    throw new Error(message);
+  }
+  const type = response.headers.get('content-type') ?? '';
+  return type.includes('json') ? response.json() : response.text();
+}
+
+async function post(path, body) {
+  return api(path, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-ghost-csrf': state.csrf },
+    body: JSON.stringify(body ?? {}),
+  });
+}
+
+/* ---------------- 登录 ---------------- */
+async function login(password) {
+  const response = await fetch('/api/csrf', {
+    headers: { authorization: 'Basic ' + btoa('admin:' + password) },
+    credentials: 'include',
+  });
+  if (!response.ok) throw new Error(response.status === 429 ? '失败次数过多，请稍后再试' : '密码错误');
+  const data = await response.json();
+  state.csrf = data.csrf;
+  document.getElementById('login').classList.add('hidden');
+  document.getElementById('app').classList.remove('hidden');
+  await refresh();
+}
+
+document.getElementById('login-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const error = document.getElementById('login-error');
+  error.textContent = '';
+  try { await login(document.getElementById('login-password').value); }
+  catch (e) { error.textContent = e.message; }
+});
+
+document.getElementById('logout').addEventListener('click', () => location.reload());
+document.getElementById('refresh').addEventListener('click', () => refresh());
+
+/* ---------------- 路由 ---------------- */
+const TITLES = {
+  dashboard: '概览', devices: '设备', plugins: '插件', alerts: '告警',
+  memory: '长期记忆', audit: '审计与日志', config: '配置', backup: '备份与恢复',
+};
+
+function show(section) {
+  state.section = section;
+  document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('active', b.dataset.section === section));
+  document.getElementById('page-title').textContent = TITLES[section];
+  render().catch((e) => {
+    document.getElementById('view').innerHTML = `<div class="panel">加载失败：${esc(e.message)}</div>`;
+  });
+}
+
+async function refresh() {
+  try {
+    const stats = await api('/api/stats');
+    document.getElementById('conn-dot').className = 'dot ' + (stats.online ? 'ok' : '');
+    document.getElementById('conn-text').textContent = stats.online ? '平板端在线' : '平板端离线';
+  } catch { /* noop */ }
+  await render();
+}
+
+async function render() {
+  const view = document.getElementById('view');
+  view.innerHTML = '<div class="panel muted">加载中…</div>';
+  await renderers[state.section](view);
+}
+
+/* ---------------- 各分区 ---------------- */
+const renderers = {
+  async dashboard(view) {
+    const stats = await api('/api/stats');
+    const counts = stats.counts ?? {};
+    view.innerHTML = `
+      <div class="grid">
+        <div class="stat"><div class="value">${counts.devices_mirror ?? counts.devices ?? 0}</div><div class="label">设备镜像</div></div>
+        <div class="stat"><div class="value">${counts.plugins_mirror ?? counts.plugins ?? 0}</div><div class="label">插件镜像</div></div>
+        <div class="stat"><div class="value">${counts.alert_rules ?? 0}</div><div class="label">告警规则</div></div>
+        <div class="stat"><div class="value">${counts.chat_log ?? 0}</div><div class="label">对话</div></div>
+        <div class="stat"><div class="value">${counts.tool_audit ?? 0}</div><div class="label">工具审计</div></div>
+        <div class="stat"><div class="value">${stats.clients ?? 0}</div><div class="label">在线客户端</div></div>
+        <div class="stat"><div class="value">${stats.devmode ? '开' : '关'}</div><div class="label">开发者模式</div></div>
+        <div class="stat"><div class="value">${counts.memory ?? 0}</div><div class="label">长期记忆</div></div>
+      </div>
+      <div class="panel"><h2>运行状态 <span class="muted">${esc(stats.engine ?? '')} · ${Math.round((stats.uptime ?? 0) / 1000)}s</span></h2>
+        <pre>${esc((stats.logs ?? []).map((l) => `${l.at ?? l.ts ?? ''} ${l.level ?? ''} ${l.message ?? ''}`).join('\n') || '暂无日志')}</pre>
+      </div>`;
+  },
+
+  async devices(view) {
+    const data = await api('/api/device/list');
+    const items = data.items ?? [];
+    view.innerHTML = `<div class="panel"><h2>设备 <span class="muted">${items.length} 个</span></h2>
+      <table><thead><tr><th>名称</th><th>ID</th><th>房间</th><th>状态</th><th>在线</th><th>风险</th><th></th></tr></thead><tbody>
+      ${items.map((d) => `<tr>
+        <td>${esc(d.name)}</td><td class="muted">${esc(d.deviceId)}</td><td>${esc(d.room)}</td>
+        <td>${esc(d.state)} ${esc(d.value ?? '')}${esc(d.unit ?? '')}</td>
+        <td>${d.online === false ? badge('离线', 'warn') : badge('在线', 'ok')}</td>
+        <td>${d.riskLevel === 'high' ? badge('高风险', 'danger') : badge('普通')}</td>
+        <td><button class="btn" data-device="${esc(d.deviceId)}" data-on="${d.state === 'on' ? '0' : '1'}">${d.state === 'on' ? '关闭' : '开启'}</button></td>
+      </tr>`).join('') || '<tr><td colspan="7" class="muted">暂无设备（平板端未连接）</td></tr>'}
+      </tbody></table></div>`;
+    view.querySelectorAll('[data-device]').forEach((button) => button.addEventListener('click', async () => {
+      try {
+        await post('/api/device/control', { deviceId: button.dataset.device, cmd: { state: button.dataset.on === '1' ? 'on' : 'off' } });
+        show('devices');
+      } catch (e) { alert(e.message); }
+    }));
+  },
+
+  async plugins(view) {
+    const data = await api('/api/plugin/list');
+    const items = data.items ?? [];
+    view.innerHTML = `
+      <div class="panel"><h2>已安装 <span class="muted">${items.length} 个</span></h2>
+        <table><thead><tr><th>名称</th><th>版本</th><th>类型</th><th>信任</th><th>权限</th><th>状态</th><th></th></tr></thead><tbody>
+        ${items.map((p) => `<tr>
+          <td>${esc(p.name)}<div class="muted">${esc(p.id)}</div></td>
+          <td>v${esc(p.version)}</td><td>${esc(p.type)}</td>
+          <td>${p.trust === 'official' ? badge('官方签名', 'ok') : p.trust === 'self_signed' ? badge('自签名', 'warn') : badge('未签名', 'danger')}</td>
+          <td class="muted">${esc((p.permissions ?? []).join(', '))}</td>
+          <td>${p.enabled ? badge('启用', 'ok') : badge('禁用')}</td>
+          <td class="row">
+            <button class="btn" data-plugin="${esc(p.id)}" data-enable="${p.enabled ? '0' : '1'}">${p.enabled ? '禁用' : '启用'}</button>
+            <button class="btn danger" data-uninstall="${esc(p.id)}">卸载</button>
+          </td>
+        </tr>`).join('') || '<tr><td colspan="7" class="muted">平板端未连接或未安装插件</td></tr>'}
+        </tbody></table>
+      </div>
+      <div class="panel"><h2>安装插件</h2>
+        <div class="row">
+          <input type="file" id="plugin-file" accept=".zip">
+          <button class="btn primary" id="plugin-upload">上传并安装</button>
+        </div>
+        <p class="muted" style="margin:10px 0 0">上传只把 ZIP 保存到主机；安装与验签在平板端完成（需平板端在线）。</p>
+      </div>`;
+    view.querySelectorAll('[data-plugin]').forEach((button) => button.addEventListener('click', async () => {
+      try {
+        await post('/api/plugin/' + (button.dataset.enable === '1' ? 'enable' : 'disable'), { id: button.dataset.plugin });
+        show('plugins');
+      } catch (e) { alert(e.message); }
+    }));
+    view.querySelectorAll('[data-uninstall]').forEach((button) => button.addEventListener('click', async () => {
+      if (!confirm('卸载 ' + button.dataset.uninstall + ' ?')) return;
+      try { await post('/api/plugin/uninstall', { id: button.dataset.uninstall }); show('plugins'); }
+      catch (e) { alert(e.message); }
+    }));
+    document.getElementById('plugin-upload').addEventListener('click', async () => {
+      const file = document.getElementById('plugin-file').files[0];
+      if (!file) { alert('请选择 .zip'); return; }
+      const body = new FormData();
+      body.append('file', file);
+      body.append('id', file.name.replace(/\.zip$/i, ''));
+      try {
+        const pluginId = file.name.replace(/\.zip$/i, '');
+        await api('/api/plugin/upload', { method: 'POST', headers: { 'x-ghost-csrf': state.csrf }, body });
+        await post('/api/plugin/install', { id: pluginId });
+        alert('已上传并在平板端完成安装');
+        show('plugins');
+      } catch (e) { alert(e.message); }
+    });
+  },
+
+  async alerts(view) {
+    const data = await api('/api/alert/list');
+    const items = data.items ?? [];
+    const events = data.events ?? [];
+    view.innerHTML = `
+      <div class="panel"><h2>规则 <span class="muted">${items.length} 条</span></h2>
+        <table><thead><tr><th>名称</th><th>表达式</th><th>级别</th><th>持续</th><th></th></tr></thead><tbody>
+        ${items.map((r) => `<tr>
+          <td>${esc(r.name ?? r.rule?.name)}</td>
+          <td class="muted">${esc(r.expr ?? r.rule?.expr)}</td>
+          <td>${badge(r.severity ?? r.rule?.severity ?? 'warn', (r.severity ?? 'warn') === 'critical' ? 'danger' : 'warn')}</td>
+          <td>${r.forSeconds ?? r.rule?.forSeconds ?? 0}s</td>
+          <td><button class="btn danger" data-alert="${esc(r.id)}">删除</button></td>
+        </tr>`).join('') || '<tr><td colspan="5" class="muted">暂无规则</td></tr>'}
+        </tbody></table>
+      </div>
+      <div class="panel"><h2>新增规则</h2>
+        <div class="grid2">
+          <label class="field">名称<input id="r-name" placeholder="客厅过热"></label>
+          <label class="field">表达式<input id="r-expr" placeholder="sensor_living_01.value > 27"></label>
+          <label class="field">持续（秒）<input id="r-for" type="number" value="0"></label>
+          <label class="field">冷却（秒）<input id="r-cooldown" type="number" value="300"></label>
+        </div>
+        <div class="row" style="margin-top:12px">
+          <select id="r-severity"><option value="info">提示</option><option value="warn" selected>警告</option><option value="critical">严重</option></select>
+          <button class="btn primary" id="r-save">保存到平板端</button>
+        </div>
+      </div>
+      <div class="panel"><h2>最近触发</h2>
+        <table><thead><tr><th>时间</th><th>规则</th><th>设备</th><th>级别</th></tr></thead><tbody>
+        ${events.map((e) => `<tr><td>${when(e.ts)}</td><td>${esc(e.msg ?? e.ruleId)}</td><td class="muted">${esc(e.deviceId ?? '')}</td><td>${badge(e.severity ?? 'info')}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">暂无</td></tr>'}
+        </tbody></table>
+      </div>`;
+    view.querySelectorAll('[data-alert]').forEach((b) => b.addEventListener('click', async () => {
+      if (!confirm('删除该规则？')) return;
+      try { await post('/api/alert/delete', { id: b.dataset.alert }); show('alerts'); } catch (e) { alert(e.message); }
+    }));
+    document.getElementById('r-save').addEventListener('click', async () => {
+      const rule = {
+        name: document.getElementById('r-name').value.trim(),
+        expr: document.getElementById('r-expr').value.trim(),
+        forSeconds: Number(document.getElementById('r-for').value) || 0,
+        cooldownSeconds: Number(document.getElementById('r-cooldown').value) || 300,
+        severity: document.getElementById('r-severity').value,
+      };
+      if (!rule.name || !rule.expr) { alert('名称与表达式必填'); return; }
+      try { await post('/api/alert/save', { rule }); show('alerts'); } catch (e) { alert(e.message); }
+    });
+  },
+
+  async memory(view) {
+    const data = await api('/api/memory/list?limit=50');
+    const items = data.items ?? [];
+    view.innerHTML = `<div class="panel"><h2>长期记忆 <span class="muted">${data.total ?? items.length} 条</span></h2>
+      <table><thead><tr><th>时间</th><th>类型</th><th>内容</th><th></th></tr></thead><tbody>
+      ${items.map((m) => `<tr><td>${when(m.ts)}</td><td>${esc(m.kind ?? '-')}</td><td>${esc(m.text ?? m.content ?? '')}</td>
+      <td><button class="btn danger" data-memory="${esc(m.id)}">删除</button></td></tr>`).join('') || '<tr><td colspan="4" class="muted">暂无记忆</td></tr>'}
+      </tbody></table></div>`;
+    view.querySelectorAll('[data-memory]').forEach((b) => b.addEventListener('click', async () => {
+      if (!confirm('删除该记忆？')) return;
+      try { await post('/api/memory/delete', { id: b.dataset.memory }); show('memory'); } catch (e) { alert(e.message); }
+    }));
+  },
+
+  async audit(view) {
+    const [audit, log] = await Promise.all([api('/api/tool/audit?limit=50'), api('/api/log?limit=80')]);
+    view.innerHTML = `
+      <div class="panel"><h2>工具审计 <span class="muted">${audit.total ?? (audit.items ?? []).length} 条</span></h2>
+        <table><thead><tr><th>时间</th><th>工具</th><th>来源</th><th>参数</th><th>结果</th></tr></thead><tbody>
+        ${(audit.items ?? []).map((a) => `<tr><td>${when(a.ts)}</td><td>${esc(a.tool)}</td><td>${esc(a.source ?? '-')}</td>
+        <td class="muted">${esc(JSON.stringify(a.args ?? '').slice(0, 80))}</td>
+        <td class="muted">${esc(JSON.stringify(a.result ?? a.error ?? '').slice(0, 80))}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">暂无</td></tr>'}
+        </tbody></table>
+      </div>
+      <div class="panel"><h2>对话日志</h2><pre>${esc((log.items ?? []).map((m) => `${when(m.ts)} ${m.role}: ${m.text}`).join('\n') || '暂无')}</pre></div>`;
+  },
+
+  async config(view) {
+    const data = await api('/api/config/get');
+    const config = data.config ?? {};
+    const keys = await api('/api/trust/keys').catch(() => ({ items: [] }));
+    view.innerHTML = `
+      <div class="panel"><h2>系统配置 <span class="muted">敏感值脱敏为 ******</span></h2>
+        <div class="grid2">
+          ${Object.entries(config).filter(([k]) => !k.startsWith('admin.')).map(([key, value]) => `
+            <label class="field">${esc(key)}<input data-config="${esc(key)}" value="${esc(typeof value === 'object' ? JSON.stringify(value) : value)}"></label>
+          `).join('') || '<p class="muted">暂无配置</p>'}
+        </div>
+        <div class="row" style="margin-top:12px"><button class="btn primary" id="config-save">保存</button></div>
+      </div>
+      <div class="panel"><h2>信任公钥 <span class="muted">${(keys.items ?? []).length} 个</span></h2>
+        <div class="row">${(keys.items ?? []).map((k) => badge(k.keyId ?? k.id, 'ok')).join(' ') || '<span class="muted">暂无</span>'}</div>
+      </div>`;
+    document.getElementById('config-save').addEventListener('click', async () => {
+      const patch = {};
+      view.querySelectorAll('[data-config]').forEach((input) => { patch[input.dataset.config] = input.value; });
+      try { await post('/api/config/save', { config: patch }); alert('已保存'); } catch (e) { alert(e.message); }
+    });
+  },
+
+  async backup(view) {
+    view.innerHTML = `
+      <div class="panel"><h2>导出</h2>
+        <p class="muted">导出服务端的配置、日志、审计、记忆与设备镜像。</p>
+        <a class="btn primary" href="/api/data/export" style="text-decoration:none;display:inline-flex;align-items:center">下载 JSON</a>
+      </div>
+      <div class="panel"><h2>恢复</h2>
+        <textarea id="restore-text" placeholder="粘贴导出的 JSON"></textarea>
+        <div class="row" style="margin-top:12px"><button class="btn primary" id="restore">恢复</button></div>
+      </div>`;
+    document.getElementById('restore').addEventListener('click', async () => {
+      try {
+        const snapshot = JSON.parse(document.getElementById('restore-text').value);
+        await post('/api/data/restore', snapshot);
+        alert('已恢复');
+      } catch (e) { alert(e.message); }
+    });
+  },
+};
+
+document.querySelectorAll('.tab').forEach((button) => {
+  button.addEventListener('click', () => show(button.dataset.section));
+});
+</script>
+</body>
+</html>

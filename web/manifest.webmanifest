@@ -1,0 +1,14 @@
+{
+  "name": "幽灵 · AI 管家",
+  "short_name": "幽灵",
+  "description": "平板端 AI 智能家居管家",
+  "start_url": "./",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#F6F4FB",
+  "theme_color": "#F6F4FB",
+  "icons": [
+    { "src": "assets/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "assets/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}
