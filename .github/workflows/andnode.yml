@@ -32,6 +32,10 @@ on:
         description: 目标架构（arm64 / x86_64；release 只带 arm64）
         required: false
         default: arm64
+  # 改这条 workflow 本身时自动跑一次：既是自测，也省掉手动 dispatch 所需的 Actions 写权限
+  push:
+    paths:
+      - .github/workflows/andnode.yml
 
 permissions:
   contents: read
@@ -88,14 +92,16 @@ jobs:
         run: |
           set -euo pipefail
           export NDK="$ANDROID_SDK_ROOT/ndk/${NDK_VERSION}"
-          ls tools/
-          ./tools/android_build.sh "$NDK" "$API" "$ARCH"
-          find . -name 'libnode.so' -printf '%p %s bytes\n'
+          test -x ./android-configure || { echo "::error::源码里没有 android-configure"; exit 1; }
+          # 官方文档里的 tools/android_build.sh 在部分 fork 里不存在，统一走 configure + make
+          source ./android-configure "$NDK" "$API" "$ARCH"
+          make -j"$(nproc)"
+          find out -name 'libnode.so' -printf '%p %s bytes\n'
 
       - name: 16 KB 对齐门禁（硬性）
         run: |
           set -euo pipefail
-          mapfile -t libs < <(find nodejs-mobile -name libnode.so -path '*out_android*' -print)
+          mapfile -t libs < <(find nodejs-mobile -name libnode.so -not -path '*/node_modules/*' -print)
           if [ "${#libs[@]}" -eq 0 ]; then
             echo "::error::没有找到 libnode.so，构建脚本输出路径可能变了"
             exit 1
@@ -114,7 +120,7 @@ jobs:
             x86_64) ABI=x86_64 ;;
             *) echo "::error::未知架构 $ARCH"; exit 1 ;;
           esac
-          SRC="$(find nodejs-mobile -name libnode.so -path '*out_android*' | head -n 1)"
+          SRC="$(find nodejs-mobile -name libnode.so -not -path '*/node_modules/*' | head -n 1)"
           STRIP="$ANDROID_SDK_ROOT/ndk/${NDK_VERSION}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
           mkdir -p "dist/libnode/${ABI}" dist/libnode/include/node
           cp "$SRC" "dist/libnode/${ABI}/libnode.so"

@@ -11,6 +11,8 @@ android/keystore/*.keystore
 .env
 .env.*
 dist/
+# 例外：AstrBot Dashboard 静态资源属于内嵌源码的一部分，必须入库
+!vendor/astrbot/astrbot/dashboard/dist/
 tools/*.png
 tools/steps*.json
 tools/wasm/demo-private.pem
