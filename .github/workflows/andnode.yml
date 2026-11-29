@@ -108,8 +108,9 @@ jobs:
           test -f ./android-configure || { echo "::error::源码里没有 android-configure"; exit 1; }
           # 仓库里这些脚本是 100644，android_configure.py 会 os.system("./configure")，必须先补可执行位
           chmod +x ./android-configure ./configure ./configure.py ./android_configure.py
-          # 官方文档里的 tools/android_build.sh 在部分 fork 里不存在，统一走 configure + make
-          source ./android-configure "$ANDROID_NDK" "$API_LEVEL" "$TARGET_ARCH"
+          # 必须「执行」而不是 source：脚本首行的 sh/python 双语法会把 $0 指向调用方 shell，
+          # source 会让 Python 去解析 bash 脚本（SyntaxError: set -euo pipefail）
+          ./android-configure "$ANDROID_NDK" "$API_LEVEL" "$TARGET_ARCH"
           make -j"$(nproc)"
           find out -name 'libnode.so' -printf '%p %s bytes\n'
 
