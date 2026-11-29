@@ -105,7 +105,9 @@ jobs:
           SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
           export ANDROID_NDK="$SDK/ndk/${NDK_VERSION}"
           test -d "$ANDROID_NDK" || { echo "::error::NDK 不存在：$ANDROID_NDK"; exit 1; }
-          test -x ./android-configure || { echo "::error::源码里没有 android-configure"; exit 1; }
+          test -f ./android-configure || { echo "::error::源码里没有 android-configure"; exit 1; }
+          # 仓库里这些脚本是 100644，android_configure.py 会 os.system("./configure")，必须先补可执行位
+          chmod +x ./android-configure ./configure ./configure.py ./android_configure.py
           # 官方文档里的 tools/android_build.sh 在部分 fork 里不存在，统一走 configure + make
           source ./android-configure "$ANDROID_NDK" "$API_LEVEL" "$TARGET_ARCH"
           make -j"$(nproc)"
