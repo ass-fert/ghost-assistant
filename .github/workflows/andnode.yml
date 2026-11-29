@@ -1,0 +1,140 @@
+name: android-node
+
+# 构建 Android 用的 libnode.so（16 KB 对齐），供 APK 内置 Node 服务端使用。
+#
+# 为什么不在本机构建：Node 的 Android 构建链要求 Linux/macOS + NDK + bash，
+# 仓库的 release 产物（官方 v18.20.4、社区 v22.23.2）都是 4 KB 对齐，不能直接进 16 KB 的 APK。
+# 这条 workflow 是唯一可信来源，产物带 checksum，按 ref 缓存。
+#
+# 第一次跑可能需要按日志微调（NDK 版本、patch 与 Node 版本的兼容性），
+# 因此默认 workflow_dispatch，不挂在日常 CI 上。
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_repo:
+        description: nodejs-mobile 源码仓库（owner/repo，供 actions/checkout 使用）
+        required: false
+        default: OpenFlun/nodejs-mobile
+      source_ref:
+        description: 源码 ref（与 Node 版本对应，如 v22.23.2）
+        required: false
+        default: v22.23.2
+      ndk_version:
+        description: Android NDK 版本（27+ 默认 16 KB 对齐）
+        required: false
+        default: 27.2.12479018
+      api_level:
+        description: Android API level（minSdk 是 30）
+        required: false
+        default: '30'
+      arch:
+        description: 目标架构（arm64 / x86_64；release 只带 arm64）
+        required: false
+        default: arm64
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: 检出本仓库（用它的对齐门禁）
+        uses: actions/checkout@v4
+
+      - name: 检出 nodejs-mobile 源码
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.source_repo }}
+          ref: ${{ inputs.source_ref }}
+          path: nodejs-mobile
+          fetch-depth: 1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: 缓存源码构建产物
+        uses: actions/cache@v4
+        with:
+          path: |
+            nodejs-mobile/out_android
+            nodejs-mobile/out
+          key: libnode-${{ inputs.source_ref }}-${{ inputs.ndk_version }}-${{ inputs.arch }}-${{ inputs.api_level }}
+
+      - name: 安装构建依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential python3 gcc-multilib g++-multilib
+          echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT}"
+          df -h /
+
+      - name: 安装 NDK
+        run: |
+          yes | "${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" "ndk;${{ inputs.ndk_version }}"
+          ls "${ANDROID_SDK_ROOT}/ndk"
+
+      - name: 编译 libnode.so
+        working-directory: nodejs-mobile
+        env:
+          API: ${{ inputs.api_level }}
+          ARCH: ${{ inputs.arch }}
+          NDK_VERSION: ${{ inputs.ndk_version }}
+          # NDK 27 起 clang 默认 max-page-size=16384；显式再加一遍，防止工具链回退。
+          LDFLAGS: -Wl,-z,max-page-size=16384
+        run: |
+          set -euo pipefail
+          export NDK="$ANDROID_SDK_ROOT/ndk/${NDK_VERSION}"
+          ls tools/
+          ./tools/android_build.sh "$NDK" "$API" "$ARCH"
+          find . -name 'libnode.so' -printf '%p %s bytes\n'
+
+      - name: 16 KB 对齐门禁（硬性）
+        run: |
+          set -euo pipefail
+          mapfile -t libs < <(find nodejs-mobile -name libnode.so -path '*out_android*' -print)
+          if [ "${#libs[@]}" -eq 0 ]; then
+            echo "::error::没有找到 libnode.so，构建脚本输出路径可能变了"
+            exit 1
+          fi
+          printf '%s\n' "${libs[@]}"
+          node tools/elf-align.mjs --require 16384 "${libs[@]}"
+
+      - name: 打包产物
+        env:
+          NDK_VERSION: ${{ inputs.ndk_version }}
+        run: |
+          set -euo pipefail
+          ARCH="${{ inputs.arch }}"
+          case "$ARCH" in
+            arm64) ABI=arm64-v8a ;;
+            x86_64) ABI=x86_64 ;;
+            *) echo "::error::未知架构 $ARCH"; exit 1 ;;
+          esac
+          SRC="$(find nodejs-mobile -name libnode.so -path '*out_android*' | head -n 1)"
+          STRIP="$ANDROID_SDK_ROOT/ndk/${NDK_VERSION}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
+          mkdir -p "dist/libnode/${ABI}" dist/libnode/include/node
+          cp "$SRC" "dist/libnode/${ABI}/libnode.so"
+          "$STRIP" --strip-unneeded "dist/libnode/${ABI}/libnode.so"
+          cp nodejs-mobile/src/*.h dist/libnode/include/node/ 2>/dev/null || true
+          cp nodejs-mobile/deps/v8/include/*.h dist/libnode/include/node/ 2>/dev/null || true
+          cp nodejs-mobile/deps/uv/include/*.h dist/libnode/include/node/ 2>/dev/null || true
+          printf 'source=%s\nref=%s\nndk=%s\napi=%s\nabi=%s\n' \
+            "${{ inputs.source_repo }}" "${{ inputs.source_ref }}" \
+            "${{ inputs.ndk_version }}" "${{ inputs.api_level }}" "$ABI" > dist/libnode/BUILD-INFO.txt
+          (cd dist && find . -type f -exec sha256sum {} \; | sort) > dist/libnode/SHA256SUMS.txt
+          cat dist/libnode/BUILD-INFO.txt
+          cat dist/libnode/SHA256SUMS.txt
+
+      - name: 复检（strip 之后）
+        run: node tools/elf-align.mjs --require 16384 dist/libnode/*/libnode.so
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libnode-${{ inputs.arch }}-${{ inputs.source_ref }}
+          path: dist/libnode
+          if-no-files-found: error
+          retention-days: 30
