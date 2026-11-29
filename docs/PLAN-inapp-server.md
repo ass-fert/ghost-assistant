@@ -1,7 +1,8 @@
 # 方案 A：把 Node 服务端搬进 APK
 
-> 状态：**可行性已实测，运行时产物是唯一硬阻塞**；JS 侧（回环监听 + 启动入口）已落地并有单测；
-> CI 构建链与 16 KB 门禁已就位，**第一个产物需要在 Actions 里手动触发一次 `android-node`**。
+> 状态：**M0 运行时已打通**——CI 产出 16 KB `libnode.so`，JNI 启动器、`NodeRunner`、Gradle 门禁
+> 与 `assembleDebug -PghostNode=on` 全部实测通过（APK 88.6 MB，`zipalign -c -P 16` 通过）；
+> 剩下真机/模拟器上的运行验证。JS 侧（回环监听 + 启动入口）已有单测。
 > 目标：平板端不再需要填写「服务器地址 + 令牌」，开箱即用；桌面 `npm start` 模式不回归。
 
 ## 1. 一句话结论
@@ -162,11 +163,29 @@ Node 22 的 `node:sqlite` 在部分小版本仍需 `--experimental-sqlite`。两
 
 M0 剩余（需要在 CI 产物落地后做，避免对着假二进制写代码）：
 
-1. `android/app/src/main/cpp/node/node_launcher.cpp`：JNI 入口 + 8 MB 栈线程调 `node::Start`，
-   stdout/stderr 经 pipe 转到 logcat；
-2. `NodeRunner.java`：首次启动把 `assets/node/` 拷到 `filesDir/nodejs-project`，构造 argv 与 env；
-3. Gradle `-PghostNode=on` 门禁：jniLibs、CMake target、assets 同步、gated source set；
-4. `MainActivity` 启动/停止 Node 线程，并把 `defaultWsUrl()` 指向回环端口。
+1. ~~`android/app/src/main/cpp/node/node_launcher.cpp`~~：已完成——JNI 入口 + 8 MB 栈线程调
+   `node::Start`，stdout/stderr 经 pipe 转到 logcat；只声明导出的 `node::Start`，不 include
+   完整的 V8 头文件树（artifact 只带扁平头，绕开 `cppgc/`、`libplatform/` 依赖）；
+2. ~~`NodeRunner.java`~~：已完成——首次启动把 `assets/node/` 拷到 `filesDir/nodejs-project`，
+   令牌/后台密码随机生成并持久化，构造 argv 与 env；
+3. ~~Gradle `-PghostNode=on` 门禁~~：已完成——jniLibs、CMake target、assets 同步、`BuildConfig.GHOST_NODE`；
+   ABI 按实际存在的 `libnode.so` 收窄，只有 arm64 时不会去配 x86_64；
+4. ~~`MainActivity` 启动 Node 线程~~：已完成；`ShellBridge.defaultWsUrl()` 在没保存过地址时
+   直接返回 `ws://127.0.0.1:8899/ws?token=…`。
+
+实测结果（2026-11-29，本机）：
+
+| 项 | 结果 |
+| --- | --- |
+| `android-node` workflow | success（`libnode-arm64-v22.23.2`，24.1 MB 压缩 / 78 MB 解压） |
+| `libnode.so` | Node 22.23.2、`--with-intl=none`、p_align 全部 `0x4000` |
+| `libghostnode.so` | 链接 `libnode.so`，导出 `Java_com_ghost_assistant_NodeRunner_nativeStart`，`0x4000` |
+| `assembleDebug -PghostNode=on` | success，APK 88.6 MB（arm64 单 ABI） |
+| `zipalign -c -P 16` | Verification succesful |
+| `npm test` | 177 单元 / 41 集成 / boundary 0 循环 |
+
+已知限制：workflow 打包头文件时只拷了 `*.h`，缺 `cppgc/`、`libplatform/` 子目录；
+当前启动器不需要它们，若以后要用 `node.h` 的完整 API，需要把打包改成 `cp -r` 并重跑。 
 
 ## 8. 风险
 

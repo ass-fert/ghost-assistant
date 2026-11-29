@@ -1,5 +1,6 @@
 package com.ghost.assistant;
 
+import android.content.SharedPreferences;
 import android.webkit.JavascriptInterface;
 
 import com.live2d.demo.JniBridgeJava;
@@ -26,8 +27,14 @@ public class ShellBridge {
 
     @JavascriptInterface
     public String defaultWsUrl() {
-        return host.getSharedPreferences("ghost", MainActivity.MODE_PRIVATE)
-                .getString("ws_url", "ws://10.0.2.2:8899/ws?token=ghost-demo");
+        SharedPreferences prefs = host.getSharedPreferences("ghost", MainActivity.MODE_PRIVATE);
+        String saved = prefs.getString("ws_url", null);
+        // 用户显式保存过的地址优先；没保存过才用内置服务，保证老安装的配置不被覆盖
+        if (saved != null && !saved.isEmpty()) return saved;
+        if (BuildConfig.GHOST_NODE && NodeRunner.isAvailable()) {
+            return "ws://127.0.0.1:8899/ws?token=" + NodeRunner.token(host);
+        }
+        return "ws://10.0.2.2:8899/ws?token=ghost-demo";
     }
 
     @JavascriptInterface

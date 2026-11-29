@@ -4,6 +4,18 @@ plugins {
     id("com.android.application")
 }
 
+/**
+ * 内置 Node 服务端（方案 A）：`-PghostNode=on` 时把 libnode.so 与 server/ 打进 APK，
+ * 平板启动即在本机回环起一套服务，界面不再需要填服务器地址。
+ * libnode 由 .github/workflows/andnode.yml 构建，解压到 app/libs/libnode/（不入库）。
+ */
+val nodeEnabled = providers.gradleProperty("ghostNode").orNull == "on"
+
+/** 只把真正存在 libnode.so 的 ABI 打进包：只下了 arm64 就只出 arm64，避免 x86_64 配置阶段直接失败。 */
+val nodeAbis = listOf("arm64-v8a", "x86_64")
+    .filter { file("libs/libnode/$it/libnode.so").isFile }
+val enabledAbis = if (nodeEnabled && nodeAbis.isNotEmpty()) nodeAbis else listOf("arm64-v8a", "x86_64")
+
 android {
     namespace = "com.ghost.assistant"
     compileSdk = 36
@@ -15,14 +27,21 @@ android {
         versionCode = 7
         versionName = "0.5.0"
 
+        buildConfigField("boolean", "GHOST_NODE", nodeEnabled.toString())
+
         ndk {
-            abiFilters += listOf("arm64-v8a", "x86_64")
+            abiFilters += enabledAbis
         }
         externalNativeBuild {
             cmake {
                 arguments += listOf("-DANDROID_STL=c++_shared")
+                if (nodeEnabled) arguments += "-DGHOST_NODE_ENABLED=ON"
             }
         }
+    }
+
+    buildFeatures {
+        buildConfig = true
     }
 
     ndkVersion = "27.2.12479018"
@@ -86,8 +105,29 @@ val syncWebAssets = tasks.register<Sync>("syncWebAssets") {
     into(layout.projectDirectory.dir("src/main/assets/web"))
 }
 
+/**
+ * 内置 Node 服务端的工程目录：server/ 与唯一的运行依赖 ws。
+ * 只在 -PghostNode=on 时打进 assets；生成目录已 gitignore。
+ */
+val syncNodeAssets = tasks.register<Sync>("syncNodeAssets") {
+    from(rootProject.file("../server")) {
+        into("server")
+        exclude("data/**", "node_modules/**")
+    }
+    from(rootProject.file("../node_modules/ws")) {
+        into("node_modules/ws")
+    }
+    into(layout.projectDirectory.dir("src/main/assets/node"))
+}
+
+if (nodeEnabled) {
+    // libs/libnode/<abi>/libnode.so，由 android-node workflow 产出
+    android.sourceSets.getByName("main").jniLibs.srcDir(layout.projectDirectory.dir("libs/libnode"))
+}
+
 tasks.named("preBuild") {
     dependsOn(syncWebAssets)
+    if (nodeEnabled) dependsOn(syncNodeAssets)
 }
 
 /**

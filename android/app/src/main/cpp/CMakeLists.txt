@@ -1,4 +1,4 @@
-﻿cmake_minimum_required(VERSION 3.22)
+cmake_minimum_required(VERSION 3.22)
 
 project(ghost_live2d CXX)
 
@@ -66,4 +66,30 @@ target_link_libraries(${APP_NAME}
 )
 
 target_link_options(${APP_NAME} PRIVATE "-Wl,-z,max-page-size=16384")
+
+# ---------------------------------------------------------------------------
+# 可选：内置 Node 服务端（-PghostNode=on 时由 Gradle 传入 GHOST_NODE_ENABLED=ON）
+#
+# libnode.so 由 .github/workflows/andnode.yml 构建（16 KB 对齐），下载后放在
+# android/app/libs/libnode/<abi>/libnode.so；不进仓库。
+# 关闭时完全不参与构建，默认 APK 与以前一致。
+# ---------------------------------------------------------------------------
+option(GHOST_NODE_ENABLED "Embed Node.js server runtime (libnode)" OFF)
+set(GHOST_LIBNODE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../../libs/libnode)
+
+if(GHOST_NODE_ENABLED)
+  if(NOT EXISTS ${GHOST_LIBNODE_DIR}/${ANDROID_ABI}/libnode.so)
+    message(FATAL_ERROR "GHOST_NODE_ENABLED=ON 但缺少 ${GHOST_LIBNODE_DIR}/${ANDROID_ABI}/libnode.so（先跑 android-node workflow 并解压到 libs/libnode）")
+  endif()
+
+  add_library(node SHARED IMPORTED)
+  set_target_properties(node PROPERTIES
+    IMPORTED_LOCATION ${GHOST_LIBNODE_DIR}/${ANDROID_ABI}/libnode.so
+  )
+
+  add_library(ghostnode SHARED ${CMAKE_CURRENT_SOURCE_DIR}/node/node_launcher.cpp)
+  target_include_directories(ghostnode PRIVATE ${GHOST_LIBNODE_DIR}/include/node)
+  target_link_libraries(ghostnode node log)
+  target_link_options(ghostnode PRIVATE "-Wl,-z,max-page-size=16384")
+endif()
 

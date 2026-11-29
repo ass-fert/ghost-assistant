@@ -128,6 +128,11 @@ public class MainActivity extends Activity {
         startRuntimeService();
         if (kiosk.isDeviceOwner() && kiosk.isEnabled()) kiosk.start();
 
+        // 内置服务：只有 -PghostNode=on 的构建才有 libnode，失败也不影响界面（会一直重连）
+        if (BuildConfig.GHOST_NODE) {
+            NodeRunner.startAsync(this);
+        }
+
         String startUrl;
         try {
             assetServer = new AssetServer(this);
