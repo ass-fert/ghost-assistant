@@ -3,7 +3,10 @@
 目标：**不起子进程、不监听对外端口、不需要 Python 宿主机**，把 AstrBot 装进 APK，
 APP 设置里直接配置 AstrBot，对话走进程内直连。
 
-状态：**Node 侧已完成并有单测；Python 宿主 + Java 桥已实现但需要在真机/真 Chaquopy 环境验证。**
+状态：**M2 链路已打通**——Node 侧 `host/python-bridge.mjs` + Java 侧 `PythonBridgeServer`
+通过 127.0.0.1 上的 line-JSON 协议对接，设备上 Node 线程可以把进程内 AstrBot 拉起来、
+轮询状态、直连对话并停止。Python 宿主本身此前已在模拟器上验证过（见 §6）。
+剩余的是「配置一个模型提供商」这类使用侧配置，不是链路缺口。
 本文同时是验证清单与回滚说明。
 
 ---
@@ -15,7 +18,8 @@ server/astrbot/
 ├─ host/                       「AstrBot 怎么跑」
 │  ├─ index.mjs                工厂：process / inprocess 二选一
 │  ├─ process-host.mjs         桌面：spawn python 子进程（原 supervisor）
-│  └─ inprocess-host.mjs       进程内：编排平台层注入的 pythonHost
+│  ├─ inprocess-host.mjs       进程内：编排平台层注入的 pythonHost
+│  └─ python-bridge.mjs        进程内：把 Java 桥的 TCP 协议包装成 pythonHost
 ├─ transport/                  「主服务怎么跟 AstrBot 说话」
 │  ├─ index.mjs                工厂：http / direct
 │  ├─ http.mjs                 AstrBot OpenAPI（SSE）
@@ -31,9 +35,10 @@ android/app/src/main/python/ghost_astrbot/   Python 侧宿主
 ├─ chat.py                     直接调用 ChatService.build_chat_stream + SSE 聚合
 └─ api.py                      Chaquopy 出口：JSON in / JSON out
 
-android/app/src/astrbot/java/.../AstrBotHost.java    Java 桥（仅启用模块时编译）
-android/app/src/main/java/.../AstrBotCheckReceiver.java  真机验收钩子（仅 debuggable 执行）
-android/app/build.gradle.kts                          gated 块：-PghostAstrBot=on 才启用 Chaquopy
+android/app/src/astrbot/java/.../AstrBotHost.java          Java 桥（仅启用模块时编译）
+android/app/src/astrbot/java/.../PythonBridgeServer.java   回环 line-JSON 服务（Node ↔ Chaquopy）
+android/app/src/main/java/.../AstrBotCheckReceiver.java    真机验收钩子（仅 debuggable 执行）
+android/app/build.gradle.kts                               gated 块：-PghostAstrBot=on 才启用 Chaquopy
 ```
 
 四条边界，任何一条破了都要在 review 里拦下：
@@ -42,6 +47,9 @@ android/app/build.gradle.kts                          gated 块：-PghostAstrBot
 2. **host 不认识对话**：只做启动、停止、状态、日志；
 3. **transport 不认识生命周期**：只做 probe / chat / verifyApiKey；
 4. **Python 侧不认识 Node**：只收发 JSON 字符串，契约见 `inprocess-host.mjs` 头注释。
+
+桥本身也是一条边界：`python-bridge.mjs` 只做「协议客户端 + 状态缓存」，不 import runtime，
+也不判断 AstrBot 是否该启动；`PythonBridgeServer` 只做「op → AstrBotHost 方法」的映射。
 
 ## 2. pythonHost 契约（JS ↔ Python 的唯一接口）
 
@@ -55,6 +63,30 @@ chat?( { text, username, sessionId, timeoutMs } ) => { text, sessionId }
 
 - `chat` 存在 → `transport/direct`（无 HTTP）；不存在 → `transport/http`（进程内 loopback，契约不变）；
 - `knowledgeBase` 只接受 `false`，Python 侧 `contract.py` 会直接拒绝 `true`。
+
+### 2.1 桥协议（Node ↔ Java，版本 1）
+
+设备上 Node 跑在 nodejs-mobile 的独立线程里，没有反向 JNI 通道；而上面的契约本来就是
+JSON in / JSON out，所以桥被定成**回环上的一问一答**：
+
+```
+请求（一行 JSON）：{ "v":1, "token":"<48 hex>", "op":"start|stop|status|logs|chat", "params":{…} }
+响应（一行 JSON）：{ "ok":true,  "data":… }
+                  { "ok":false, "error":"…", "code":"…" }
+```
+
+| 约束 | 原因 |
+| --- | --- |
+| 只连 `127.0.0.1`，Java 侧还校验对端 `isLoopbackAddress()` | 平板回环是全设备共享的 |
+| token 与 WS token 分开、48 hex、存 SharedPreferences | 同设备其它应用不能借道调 Python |
+| 一次请求一条连接 | chat 会阻塞到 120s，多路复用会让状态查询一起卡住 |
+| 状态/日志用缓存快照 | pythonHost 契约的 `status()` / `logs()` 是同步的，而 RPC 是异步的 |
+
+JS 侧实现在 `server/astrbot/host/python-bridge.mjs`（轮询刷新缓存）；
+Java 侧实现在 `PythonBridgeServer`（6 线程池，`chat` 占一个，状态轮询不会被饿死）。
+`NodeRunner` 用反射启动桥（默认构建没有这个类），把 `pythonBridge.port` / `token` 写进
+Node 的启动参数；`server/android-main.mjs` 据此构造 pythonHost，并把
+「依赖随包分发」的平台自检注入 runtime（APK 里没有 venv，不能走 pip 安装）。
 
 ## 3. 启动序列（Python 侧）
 
@@ -266,28 +298,41 @@ node tools/android-wheel/cli.mjs --recipe pydantic-core \
 | `aiocqhttp` | 无 Android 轮子，已移出清单 | ⚠️ QQ 平台不可用（不影响对话） |
 | `faiss-cpu` | 不装 | ⚠️ 知识库三重关闭 |
 
-仍未覆盖：真实模型回答需要配置 provider（面板/`LLM_*` 同步）；`nodejs-mobile`（M0）
-接入后 JS 宿主才能与 `AstrBotHost` 桥接；APK 体积（带 Python 约 74 MB）。
+仍未覆盖：真实模型回答需要配置 provider（AstrBot 面板，或桌面用 `LLM_*` 同步）；
+APK 体积（带 Python 的 debug APK 约 74 MB，叠加 Node 后约 180 MB）。
 
 ### 7.4 其余缺口
 
 - **ChatService 发现方式随版本变化**：默认探测 `loader.dashboard/app.state.services.chat`；
   取不到就用 `set_chat_service_resolver()` 注入。
-- **nodejs-mobile（M0）尚未接入**：M0 完成后把 `AstrBotHost` 包装成 `pythonHost` 注入
-  `createAstrBotRuntime({ pythonHost })`，Node 侧不用再改。
+- **provider 同步**：进程内首次启动时 `data/cmd_config.json` 由 Python 生成，JS 侧
+  `syncLlmProvider()` 拿不到文件，所以首启不会自动写入幽灵的模型配置；需要在 AstrBot
+  面板里配一次（面板在设备回环 6185，可从后台打开），之后持久化在应用私有目录。
 - **包体**：带 Python 的 debug APK 实测 **62–74 MB**（arm64 + x86_64 双 ABI）。
 - **构建机副作用**：为验证装了 Python 3.12、Rust 1.100、maturin 1.16（都可随时卸载）。
+
+### 7.5 已打通：Node ↔ Chaquopy 桥（2026-11-29）
+
+| 环节 | 实现 | 验收 |
+| --- | --- | --- |
+| Node 拉 Python | `PythonBridgeServer.start()` 反射启动，端口/token 进 launch JSON | `[ghost] READY` 里 `astrbotHost:"inprocess"` |
+| 状态同步 | 客户端 400ms 轮询 + 缓存快照 | 后台 AstrBot 状态从 `starting` 变 `running` |
+| 直连对话 | `transport/direct` → `pythonHost.chat()` → Java → `ghost_astrbot.api.chat` | 返回 AstrBot 原文；未配模型时按既有逻辑回退本地 Agent |
+| 依赖自检 | `astrbotPlatform.installation/vendor` 由平台注入 | APK 内不出现「依赖未安装」与 pip 安装按钮 |
 
 ## 8. 回滚
 
 - 构建时去掉 `-PghostAstrBot=on`（并 `gradlew clean`）→ 回到纯客户端 APK；
-- `createAstrBotRuntime({ pythonHost: null })` → 回到 process 宿主；
+- 构建时去掉 `-PghostNode=on` → 回到手填服务器地址；
+- `pythonHost: null`（launch JSON 不带 `pythonBridge`）→ AstrBot 保持关闭，其余功能不受影响；
 - `ASTRBOT_MODE=remote` + `ASTRBOT_BASE_URL` → 回到远端 AstrBot（不改代码）。
 
 ## 9. 测试
 
 ```bash
-node --test tools/astrbot.test.mjs                                  # 21 项，含宿主/传输/直连对话
-python -m unittest discover -s android/app/src/main/python/tests -v  # 13 项，纯逻辑
-npm run boundary && npm run lint                                    # 模块边界与风格
+node --test tools/astrbot.test.mjs          # 运行时 / 宿主 / 传输 / 直连对话
+node --test tools/python-bridge.test.mjs    # 桥协议 + 缓存状态机 + 进程内自检（真 TCP 夹具）
+node --test tools/android-boot.test.mjs     # 设备入口 + Python 桥联动（版本常量不漂移）
+python -m unittest discover -s android/app/src/main/python/tests -v  # 纯逻辑
+npm run boundary && npm run lint && npm test                        # 模块边界 / 风格 / 全量
 ```

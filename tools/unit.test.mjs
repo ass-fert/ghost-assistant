@@ -95,6 +95,12 @@ test('Android 平台把调用转发给 GhostShell', () => {
     finishModelImport: (id) => `m-${id}`,
     importedModelPath: (id) => `/models/${id}`,
     permissionStatus: () => JSON.stringify({ mic: true }),
+    ttsAvailable: () => true,
+    ttsVoices: () => JSON.stringify([{ value: 'zh-cn-x-ccc-local', label: '中文（中国大陆）· 本地' }]),
+    ttsSpeak: (text, rate, voice) => {
+      calls.push(['tts', text, rate, voice]);
+      return true;
+    },
   };
   const platform = createAndroidPlatform(shell);
   assert.equal(platform.isNative, true);
@@ -106,6 +112,9 @@ test('Android 平台把调用转发给 GhostShell', () => {
   assert.equal(platform.modelImport.finish('demo'), 'm-demo', '导入完成必须带上模型 id');
   assert.equal(platform.modelImport.path('demo'), '/models/demo', '查询路径必须带上模型 id');
   assert.deepEqual(platform.permissions.status(), { mic: true });
+  assert.deepEqual(platform.tts.voices(), [{ value: 'zh-cn-x-ccc-local', label: '中文（中国大陆）· 本地' }]);
+  assert.equal(platform.tts.speak('你好', 1.2, 'zh-cn-x-ccc-local'), true);
+  assert.deepEqual(calls.at(-1), ['tts', '你好', 1.2, 'zh-cn-x-ccc-local'], '音色名必须原样传给原生');
 });
 
 test('serviceHost 对 appassets 回退到 127.0.0.1', () => {

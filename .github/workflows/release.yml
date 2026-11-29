@@ -1,0 +1,135 @@
+name: release-apk
+
+# 发布包流水线：在 CI 里产出「平板自包含」APK。
+#
+# 前置：
+#   1. 先跑一次 android-node（andnode.yml），拿到本次要用的 libnode 产物 run id；
+#   2. 配置 secrets：GHOST_KEYSTORE_BASE64（keystore 的 base64）、
+#      GHOST_KEYSTORE_PASSWORD、GHOST_KEY_ALIAS、GHOST_KEY_PASSWORD；
+#   3. 若要打进程内 AstrBot 变体（astrbot=true），需要 android/app/wheels 的缓存
+#      （自建 Rust 轮子不随仓库分发，见 docs/ASTRBOT-INPROCESS.md 7.x）。
+#
+# 产物：app-release.apk（含 Node；可选含 Python/AstrBot），并校验 16 KB 对齐。
+
+on:
+  workflow_dispatch:
+    inputs:
+      libnode_run_id:
+        description: android-node 的 run id（提供 libnode 产物）
+        required: true
+      astrbot:
+        description: 是否打进程内 AstrBot（需要 wheels 缓存）
+        type: boolean
+        default: false
+      version_name:
+        description: 备注用的版本标签（不修改 Gradle 版本号）
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: 源码校验（边界 / ESLint / 单测 / 集成）
+        run: |
+          npm ci
+          npm test
+
+      - name: 安装 Android SDK 组件
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          SDKMGR="$(find "$SDK/cmdline-tools" -type f -name sdkmanager 2>/dev/null | sort | tail -n1)"
+          test -n "$SDKMGR" || { echo "::error::找不到 sdkmanager"; exit 1; }
+          yes | "$SDKMGR" --licenses > /dev/null 2>&1 || true
+          "$SDKMGR" "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+
+      - name: 下载 libnode 产物
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          rm -rf android/app/libs/libnode
+          mkdir -p android/app/libs/libnode
+          gh run download "${{ inputs.libnode_run_id }}" \
+            -n libnode-arm64-v22.23.2 -D android/app/libs/libnode
+          test -f android/app/libs/libnode/arm64-v8a/libnode.so || {
+            echo "::error::产物里没有 arm64-v8a/libnode.so"; exit 1; }
+          cat android/app/libs/libnode/BUILD-INFO.txt
+          node tools/elf-align.mjs --require 16384 android/app/libs/libnode/arm64-v8a/libnode.so
+
+      - name: 还原 Android 轮子（AstrBot 变体）
+        if: ${{ inputs.astrbot }}
+        uses: actions/cache/restore@v4
+        with:
+          path: android/app/wheels
+          key: ghost-android-wheels-v1
+          fail-on-cache-miss: true
+
+      - uses: actions/setup-python@v5
+        if: ${{ inputs.astrbot }}
+        id: python
+        with:
+          python-version: '3.12'
+
+      - name: 还原签名密钥
+        env:
+          GHOST_KEYSTORE_BASE64: ${{ secrets.GHOST_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GHOST_KEYSTORE_BASE64:-}" ]; then
+            echo "::error::缺少 GHOST_KEYSTORE_BASE64（不要把演示 keystore 用于发布）"; exit 1
+          fi
+          echo "$GHOST_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/ghost-release.jks"
+          test -s "$RUNNER_TEMP/ghost-release.jks" || { echo "::error::keystore 解码为空"; exit 1; }
+          echo "GHOST_KEYSTORE=$RUNNER_TEMP/ghost-release.jks" >> "$GITHUB_ENV"
+
+      - name: 构建 release APK
+        working-directory: android
+        env:
+          GHOST_KEYSTORE_PASSWORD: ${{ secrets.GHOST_KEYSTORE_PASSWORD }}
+          GHOST_KEY_ALIAS: ${{ secrets.GHOST_KEY_ALIAS }}
+          GHOST_KEY_PASSWORD: ${{ secrets.GHOST_KEY_PASSWORD }}
+          GHOST_PYTHON: ${{ steps.python.outputs.python-path }}
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ARGS=":app:assembleRelease -PghostNode=on"
+          if [ "${{ inputs.astrbot }}" = "true" ]; then
+            ARGS="$ARGS -PghostAstrBot=on"
+          fi
+          ./gradlew $ARGS --no-daemon
+
+      - name: 校验产物（对齐 / 大小）
+        run: |
+          set -euo pipefail
+          APK=android/app/build/outputs/apk/release/app-release.apk
+          test -f "$APK" || { echo "::error::没有产出 app-release.apk"; exit 1; }
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          "$SDK/build-tools/36.0.0/zipalign" -c -P 16 "$APK"
+          ls -lh "$APK"
+          unzip -l "$APK" | grep -E 'lib/(arm64-v8a|x86_64)/libnode.so' || {
+            echo "::error::APK 里没有 libnode.so（-PghostNode 没生效？）"; exit 1; }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ghost-release${{ inputs.astrbot && '-astrbot' || '' }}
+          path: android/app/build/outputs/apk/release/app-release.apk
+          retention-days: 14

@@ -162,6 +162,7 @@ test('助手页显示模型服务状态与密钥尾号，但不回显明文', ()
 });
 
 test('语音音色使用系统 TTS 动态选项', () => {
+  assert.ok(assistantHtml.includes('自动（系统默认中文音色）'), '自动档说明应与原生实现一致');
   assert.ok(assistantHtml.includes('Xiaoxiao（zh-CN）'));
 });
 

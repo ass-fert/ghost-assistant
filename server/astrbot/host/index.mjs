@@ -11,6 +11,7 @@
  */
 import { createProcessHost } from './process-host.mjs';
 import { createInProcessHost } from './inprocess-host.mjs';
+import { createPythonBridgeHost, PYTHON_BRIDGE_PROTOCOL } from './python-bridge.mjs';
 
 export const HOST_KINDS = Object.freeze({
   process: 'process',
@@ -33,5 +34,5 @@ export function createHost(kind = HOST_KINDS.process, options = {}) {
   return createProcessHost(options);
 }
 
-export { createProcessHost, createInProcessHost };
+export { createProcessHost, createInProcessHost, createPythonBridgeHost, PYTHON_BRIDGE_PROTOCOL };
 export default createHost;

@@ -25,7 +25,7 @@ function optionList(field, dynamicOptions) {
   const out = [...(field.options ?? [])];
   if (field.optionsFrom) {
     const dynamic = dynamicOptions?.[field.optionsFrom] ?? [];
-    if (field.default === '') out.unshift({ value: '', label: '自动（跟随识别语言）' });
+    if (field.default === '') out.unshift({ value: '', label: field.autoLabel ?? '自动（跟随识别语言）' });
     out.push(...dynamic);
   }
   return out;

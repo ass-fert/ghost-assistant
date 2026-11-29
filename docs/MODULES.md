@@ -23,8 +23,8 @@ node tools/boundary.mjs --verbose   # 打印完整依赖图
 | 上下文 | 职责 | 允许依赖 |
 | --- | --- | --- |
 | `web/src/shared` | DOM/时间/服务地址等无状态工具 | 无 |
-| `web/src/core` | 协议、存储、家居、语音、形象、告警、插件、市场、uiSchema 引擎 | `shared`、`core` 内部 |
-| `web/src/platform` | 浏览器 / Android `GhostShell` 适配 | `shared` |
+| `web/src/core` | 协议、存储、家居、语音、形象、触摸分区、告警、插件、市场、uiSchema 引擎 | `shared`、`core` 内部 |
+| `web/src/platform` | 浏览器 / Android `GhostShell` 适配（含 `tts` 能力：系统 TTS 播报与音色列表） | `shared` |
 | `web/src/app` | 设置、运行时预设、模型服务配置、屏幕常亮、会话、播报、下行、RPC、告警接线等应用服务 | `core`、`shared` |
 | `web/src/ui` | 首页壳层、面板宿主（`panel-host.js`）、设置弹层（`ui/settings/`）、视图组件 | `core`（只读模型/渲染器）、`shared` |
 | `web/src/pages` | 控制台路由页 | `core`、`ui`、`shared` |
@@ -60,9 +60,9 @@ node tools/boundary.mjs --verbose   # 打印完整依赖图
 | `server/kernel` | 结构化日志等基础设施 | 无 |
 | `server/devices` | 设备目录、风险判定、名称解析 | 无 |
 | `server/store` | 持久化（SQLite/JSON）、repos、门面 | `kernel` |
-| `server/agent` | LLM、工具、规则兜底、文本处理、本地意图判定、模型服务配置与密钥掩码 | `devices`、`kernel`（`store` 由组合根注入） |
-| `server/astrbot` | AstrBot 内置运行时：配置/安装/**宿主（process/inprocess）**/**传输（http/direct）**/OpenAPI 客户端 | `kernel`（`store` 与配置由组合根注入） |
-| `server/bridge` | WebSocket 桥、单连接会话、风险确认、RPC | `devices`、`agent`、`kernel`（`store` 注入） |
+| `server/agent` | LLM、工具、规则兜底、文本处理、本地意图判定、**确定性技能层（skills/：定义/匹配/执行/指标）**、模型服务配置与密钥掩码 | `devices`、`kernel`（`store` 由组合根注入） |
+| `server/astrbot` | AstrBot 内置运行时：配置/安装/**宿主（process/inprocess/python-bridge）**/**传输（http/direct）**/OpenAPI 客户端 | `kernel`（`store` 与配置由组合根注入） |
+| `server/bridge` | WebSocket 桥、单连接会话、风险确认、RPC、**设备配对（一机一令牌）**、触摸台词 | `devices`、`agent`、`kernel`（`store` 注入） |
 | `server/admin` | 局域网后台、鉴权、按资源路由 | `store`、`bridge`、`kernel` |
 | `server/market` | 市场 API、签名、吊销 | `store`、`kernel` |
 | `server/app.mjs` | **组合根**：创建/回滚/关闭资源 | 全部服务端上下文 |
@@ -138,7 +138,7 @@ server/start.mjs        进程入口（只做 CLI）
 | --- | --- | --- |
 | `npm run boundary` | 架构 | 分层、公共入口、循环、未声明依赖、兼容壳 |
 | `npm run lint` | 静态 | `no-undef` / `no-unused-vars`（零预设） |
-| `npm run test:unit` | 单元/安全 | 告警 DSL、ZIP、协议、平台、模型目录、插件验签与运行时、静态服务、设置模型/预设、开发者锁、日志脱敏、模型服务配置、面板契约与权限、配置、AstrBot |
+| `npm run test:unit` | 单元/安全 | 告警 DSL、ZIP、协议、平台、模型目录、插件验签与运行时、静态服务、设置模型/预设、开发者锁、日志脱敏、模型服务配置、面板契约与权限、配置、AstrBot、**Python 桥协议与 Android 入口**、**触摸分区与技能层** |
 | `npm run test:integration` | 集成 | store 双后端、bridge、admin 鉴权/CSRF/RPC、market、agent、模型服务通道 |
 | `npm test` | 全部 | 以上四项，CI 必跑 |
 

@@ -1,0 +1,36 @@
+[Unit]
+Description=Ghost Assistant (幽灵 · AI 管家) server
+Documentation=https://github.com/your-org/ghost-assistant
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ghost
+Group=ghost
+WorkingDirectory=/opt/ghost
+EnvironmentFile=/etc/ghost/ghost.env
+ExecStart=/usr/bin/node server/start.mjs
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=15
+KillSignal=SIGTERM
+
+# 只允许写数据目录与市场目录；代码与依赖只读
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+ReadWritePaths=/var/lib/ghost /var/lib/ghost-market
+
+# 硬性：只监听回环/内网，跨网由前置 TLS 反代负责
+LimitNOFILE=8192
+
+[Install]
+WantedBy=multi-user.target

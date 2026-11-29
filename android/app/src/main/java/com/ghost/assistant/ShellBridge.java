@@ -225,4 +225,37 @@ public class ShellBridge {
     public void stopVoiceWatch() {
         host.audioVad().stop();
     }
+
+    /* ---------------- 系统 TTS（播报出声） ---------------- */
+
+    /** 系统中文语音包是否可用；不可用时前端会退回「按句长模拟」。 */
+    @JavascriptInterface
+    public boolean ttsAvailable() {
+        TtsEngine engine = host.ttsEngine();
+        return engine != null && engine.isReady();
+    }
+
+    /** 设备已装的中文音色（JSON [{value,label}]）；设置面板的「音色」下拉框直接用。 */
+    @JavascriptInterface
+    public String ttsVoices() {
+        TtsEngine engine = host.ttsEngine();
+        return engine == null ? "[]" : engine.voicesJson();
+    }
+
+    /**
+     * voice 为空字符串表示跟随系统默认中文音色；WebView 不支持同名方法重载，
+     * 所以这里只保留三参版本，由 JS 侧固定传满三个参数。
+     */
+    @JavascriptInterface
+    public boolean ttsSpeak(String text, float rate, String voice) {
+        TtsEngine engine = host.ttsEngine();
+        if (engine == null || !engine.isReady()) return false;
+        return engine.speak(text, rate, voice);
+    }
+
+    @JavascriptInterface
+    public void ttsStop() {
+        TtsEngine engine = host.ttsEngine();
+        if (engine != null) engine.stop();
+    }
 }

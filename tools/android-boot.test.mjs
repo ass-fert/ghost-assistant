@@ -5,13 +5,19 @@
  * 把数据目录换成临时目录，以此证明「同一份服务端代码可以在 App 内以 127.0.0.1 起起来」。
  */
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { loadConfig } from '../server/config.mjs';
-import { launchEnv, parseLaunch, startAndroidServer } from '../server/android-main.mjs';
+import {
+  BUNDLED_ASTRBOT_VERSION,
+  launchEnv,
+  parseLaunch,
+  startAndroidServer,
+} from '../server/android-main.mjs';
+import { startFakePythonBridge } from './fake-python-bridge.mjs';
 
 const TOKEN = 'f'.repeat(32);
 const PASSWORD = 'p'.repeat(20);
@@ -68,9 +74,30 @@ test('android: 启动参数映射到生产模式 + 回环监听', () => {
   assert.deepEqual(config.warnings, []);
 });
 
+test('android: 进程内 AstrBot 版本常量不漂移', async () => {
+  const version = (await readFile(new URL('../vendor/astrbot/VERSION', import.meta.url), 'utf8')).trim();
+  assert.equal(BUNDLED_ASTRBOT_VERSION, version, 'BUNDLED_ASTRBOT_VERSION 必须与 vendor/astrbot/VERSION 一致');
+});
+
+test('android: Python 桥参数校验与 AstrBot 开关联动', () => {
+  const token = 'c'.repeat(32);
+  const launch = parseLaunch(baseLaunch({ pythonBridge: { port: 18899, token } }));
+  assert.deepEqual(launch.pythonBridge, { port: 18899, token });
+  assert.equal(launch.astrbot, true);
+  assert.equal(launchEnv(launch).ASTRBOT_ENABLED, '1');
+  assert.equal(launchEnv(launch).ASTRBOT_AUTO_START, '1');
+  assert.equal(launchEnv(launch).ASTRBOT_HOME, join(launch.dataDir, 'astrbot'));
+
+  assert.equal(parseLaunch(baseLaunch()).astrbot, false);
+  assert.equal(parseLaunch(baseLaunch()).pythonBridge, null);
+
+  assert.throws(() => parseLaunch(baseLaunch({ pythonBridge: { token } })), /pythonBridge\.port 必填/);
+  assert.throws(() => parseLaunch(baseLaunch({ pythonBridge: { port: 18899, token: 'short' } })), /token 至少/);
+  assert.throws(() => parseLaunch(baseLaunch({ pythonBridge: { port: 70000, token } })), /1-65535/);
+});
+
 test('android: 进程内起服务，健康检查与桥鉴权都走回环', async (t) => {
-  const dataDir = await mkdtemp(join(tmpdir(), 'ghost-android-'));
-  const bridgePort = await freePort();
+  const dataDir = await mkdtemp(join(tmpdir(), 'ghost-android-'));  const bridgePort = await freePort();
   const adminPort = await freePort();
   const marketPort = await freePort();
   const launch = baseLaunch({ dataDir, bridgePort, adminPort, marketPort });
@@ -96,4 +123,36 @@ test('android: 进程内起服务，健康检查与桥鉴权都走回环', async
   const authorized = await fetch(`http://127.0.0.1:${bridgePort}/api/health?token=${TOKEN}`);
   assert.equal(authorized.status, 200);
   assert.equal((await authorized.json()).ok, true);
+});
+
+test('android: 有 Python 桥时 AstrBot 以进程内宿主自动启动并可直连对话', async (t) => {
+  const fake = await startFakePythonBridge({ token: TOKEN });
+  t.after(() => fake.close());
+  const dataDir = await mkdtemp(join(tmpdir(), 'ghost-android-astrbot-'));
+  const launch = baseLaunch({
+    dataDir,
+    bridgePort: await freePort(),
+    adminPort: await freePort(),
+    marketPort: await freePort(),
+    pythonBridge: { port: fake.port, token: TOKEN },
+  });
+
+  const { app, ready } = await startAndroidServer(launch, { logger: silent });
+  t.after(async () => {
+    await app.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+
+  assert.equal(ready.astrbot, 'enabled');
+  assert.equal(ready.astrbotHost, 'inprocess');
+  assert.equal(app.astrbot.status().host.kind, 'inprocess');
+
+  for (let i = 0; i < 80 && !app.astrbot.isReady(); i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  assert.equal(app.astrbot.isReady(), true, '进程内 AstrBot 应在自动启动后就绪');
+
+  const reply = await app.astrbot.chat('你好');
+  assert.equal(reply.text, '桥回复：你好');
+  assert.ok(fake.calls.some((call) => call.op === 'start' && call.params.rootDir.includes('astrbot')));
 });

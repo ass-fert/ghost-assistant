@@ -9,7 +9,15 @@
  */
 export { createAstrBotRuntime } from './runtime.mjs';
 export { createAstrBotClient, AstrBotError, readSse, reduceChatEvent, extractContentText, isProviderMissingReply } from './client.mjs';
-export { createHost, HOST_KINDS, HOST_KIND_LIST, createProcessHost, createInProcessHost } from './host/index.mjs';
+export {
+  createHost,
+  HOST_KINDS,
+  HOST_KIND_LIST,
+  createProcessHost,
+  createInProcessHost,
+  createPythonBridgeHost,
+  PYTHON_BRIDGE_PROTOCOL,
+} from './host/index.mjs';
 export { createTransport, TRANSPORT_KINDS, TRANSPORT_KIND_LIST, createHttpTransport, createDirectTransport } from './transport/index.mjs';
 export {
   applyDashboardBinding,

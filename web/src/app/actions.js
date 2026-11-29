@@ -8,6 +8,7 @@ import { DIALOG, UPLINK } from '../core/protocol.js';
 import { SETTINGS_VERSION, normalizeSettings } from '../core/settings-schema.js';
 import { subtitleClass } from './runtime-presets.js';
 import { persistImportedModels, persistSettings } from './settings.js';
+import { pairWithCode } from './pairing.js';
 
 export function createActions({
   store,
@@ -144,6 +145,29 @@ export function createActions({
     client.reconnectNow();
   }
 
+  /**
+   * 用后台生成的 6 位配对码换本机令牌，成功后写回设置并重连。
+   * 失败只提示，不改动已有令牌（避免把能用的连接弄坏）。
+   */
+  async function pair(code) {
+    const { settings } = store.get();
+    const wsUrl = String(settings.wsUrl ?? '').trim();
+    if (!wsUrl) {
+      toast('请先填写服务器地址', 'warn');
+      return null;
+    }
+    try {
+      const result = await pairWithCode({ wsUrl, code });
+      updateSettings({ wsToken: result.token, serverMode: 'remote' });
+      reconnect();
+      toast(`配对成功：${result.device?.name ?? '这台平板'}`);
+      return result;
+    } catch (error) {
+      toast(`配对失败：${error.message}`, 'warn', 5200);
+      return null;
+    }
+  }
+
   /* ---------------- 开发者选项的维护动作 ---------------- */
 
   /** 把所有可调参数恢复默认，保留连接地址/令牌与当前形象。 */
@@ -202,6 +226,7 @@ export function createActions({
     setModel,
     importModel,
     reconnect,
+    pair,
     applySettings,
     resetTunables,
     exportSettings,

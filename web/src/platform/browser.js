@@ -32,6 +32,9 @@ export function createBrowserPlatform() {
     onVoiceLevel: noop,
     onVoiceEvent: noop,
 
+    /** 浏览器没有原生 TTS 桥：VoiceIO 会退回 Web Speech / 按句长模拟。 */
+    tts: null,
+
     modelImport: {
       supported: false,
       begin: () => false,

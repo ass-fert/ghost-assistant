@@ -29,6 +29,8 @@ public final class NodeRunner {
     private static final String PREFS = "ghost";
     private static final String KEY_TOKEN = "node_token";
     private static final String KEY_ADMIN_PASSWORD = "node_admin_password";
+    /** 与 Node 的 WS token 分开：Python 桥只给同进程的 Node 用，不随界面地址外泄。 */
+    private static final String KEY_PYTHON_TOKEN = "python_bridge_token";
     private static final String KEY_PROJECT_VERSION = "node_project_version";
     private static final String PROJECT_DIR = "nodejs-project";
 
@@ -109,7 +111,8 @@ public final class NodeRunner {
         dataDir.mkdirs();
 
         String script = new File(projectDir, "server/android-main.mjs").getAbsolutePath();
-        String launch = launchJson(context, dataDir.getAbsolutePath());
+        int pythonBridgePort = startPythonBridge(context);
+        String launch = launchJson(context, dataDir.getAbsolutePath(), pythonBridgePort);
         String[] argv = {"node", script, launch};
         String[] env = {
                 "HOME=" + dataDir.getAbsolutePath(),
@@ -121,16 +124,45 @@ public final class NodeRunner {
         if (code != 0) throw new IOException("nativeStart 返回 " + code);
     }
 
-    private static String launchJson(Context context, String dataDir) {
+    /**
+     * 启动进程内 AstrBot 的 Python 桥（仅 `-PghostAstrBot=on` 的构建里有这个类）。
+     *
+     * 用反射而不是直接 new：默认构建不编译 `src/astrbot/java`，这里不能有硬依赖。
+     * 返回 0 表示这个 APK 没有 Python 运行时，Node 侧据此把 AstrBot 保持为关闭。
+     */
+    private static int startPythonBridge(Context context) {
+        try {
+            Class<?> server = Class.forName("com.ghost.assistant.astrbot.PythonBridgeServer");
+            java.lang.reflect.Method start = server.getMethod("start", Context.class, String.class);
+            String token = ensureSecret(context, KEY_PYTHON_TOKEN, 24);
+            int port = (Integer) start.invoke(null, context.getApplicationContext(), token);
+            Log.i(TAG, "Python 桥端口 " + port);
+            return port;
+        } catch (ClassNotFoundException error) {
+            Log.i(TAG, "未启用进程内 AstrBot（缺少 PythonBridgeServer）");
+            return 0;
+        } catch (Throwable error) {
+            Log.e(TAG, "Python 桥启动失败，AstrBot 将保持关闭", error);
+            return 0;
+        }
+    }
+
+    private static String launchJson(Context context, String dataDir, int pythonBridgePort) {
         String token = token(context);
         String password = adminPassword(context);
         String marketDir = new File(dataDir, "market").getAbsolutePath();
-        return "{"
-                + "\"dataDir\":\"" + escape(dataDir) + "\","
-                + "\"marketDir\":\"" + escape(marketDir) + "\","
-                + "\"token\":\"" + token + "\","
-                + "\"adminPassword\":\"" + password + "\""
-                + "}";
+        StringBuilder json = new StringBuilder("{")
+                .append("\"dataDir\":\"").append(escape(dataDir)).append("\",")
+                .append("\"marketDir\":\"").append(escape(marketDir)).append("\",")
+                .append("\"token\":\"").append(token).append("\",")
+                .append("\"adminPassword\":\"").append(password).append("\"");
+        if (pythonBridgePort > 0) {
+            json.append(",\"pythonBridge\":{")
+                    .append("\"port\":").append(pythonBridgePort).append(',')
+                    .append("\"token\":\"").append(ensureSecret(context, KEY_PYTHON_TOKEN, 24)).append("\"}")
+                    .append(",\"astrbot\":true");
+        }
+        return json.append('}').toString();
     }
 
     private static String escape(String value) {

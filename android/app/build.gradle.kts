@@ -14,7 +14,26 @@ val nodeEnabled = providers.gradleProperty("ghostNode").orNull == "on"
 /** 只把真正存在 libnode.so 的 ABI 打进包：只下了 arm64 就只出 arm64，避免 x86_64 配置阶段直接失败。 */
 val nodeAbis = listOf("arm64-v8a", "x86_64")
     .filter { file("libs/libnode/$it/libnode.so").isFile }
-val enabledAbis = if (nodeEnabled && nodeAbis.isNotEmpty()) nodeAbis else listOf("arm64-v8a", "x86_64")
+val baseAbis = if (nodeEnabled && nodeAbis.isNotEmpty()) nodeAbis else listOf("arm64-v8a", "x86_64")
+
+/**
+ * 发布包默认可以只带真机 ABI，减小体积：
+ *   -PghostAbi=arm64-v8a   真机发布（推荐）
+ *   -PghostAbi=x86_64      模拟器调试
+ *   -PghostAbi=all         双 ABI（默认，包含两者）
+ * Chaquopy 的 Python ABI 也跟随这个过滤。
+ */
+val requestedAbi = providers.gradleProperty("ghostAbi").orNull?.trim().orEmpty()
+val enabledAbis = when (requestedAbi) {
+    "", "all" -> baseAbis
+    "arm64-v8a", "x86_64" -> {
+        if (requestedAbi !in baseAbis) {
+            throw GradleException("ghostAbi=$requestedAbi 不可用：libnode 只提供了 ${baseAbis.joinToString()}，缺 libs/libnode/$requestedAbi/libnode.so")
+        }
+        listOf(requestedAbi)
+    }
+    else -> throw GradleException("ghostAbi 只能是 arm64-v8a / x86_64 / all，当前：$requestedAbi")
+}
 
 android {
     namespace = "com.ghost.assistant"
@@ -55,11 +74,16 @@ android {
 
     signingConfigs {
         create("release") {
-            // 演示用发布密钥；正式发布请替换为自己的 keystore 并用环境变量注入口令
-            storeFile = file("../keystore/ghost-release.jks")
-            storePassword = "ghost-release-demo"
-            keyAlias = "ghost"
-            keyPassword = "ghost-release-demo"
+            // 正式发布从环境变量注入；本机联调回退到仓库外的演示 keystore。
+            //   GHOST_KEYSTORE / GHOST_KEYSTORE_PASSWORD / GHOST_KEY_ALIAS / GHOST_KEY_PASSWORD
+            val keystorePath = providers.environmentVariable("GHOST_KEYSTORE").orNull
+            val storePass = providers.environmentVariable("GHOST_KEYSTORE_PASSWORD").orNull
+            val aliasName = providers.environmentVariable("GHOST_KEY_ALIAS").orNull ?: "ghost"
+            val keyPass = providers.environmentVariable("GHOST_KEY_PASSWORD").orNull
+            storeFile = keystorePath?.let { file(it) } ?: file("../keystore/ghost-release.jks")
+            storePassword = storePass ?: "ghost-release-demo"
+            keyAlias = aliasName
+            keyPassword = keyPass ?: storePass ?: "ghost-release-demo"
         }
     }
 
@@ -82,6 +106,10 @@ android {
 
 dependencies {
     implementation("androidx.webkit:webkit:1.12.1")
+}
+
+if (providers.environmentVariable("GHOST_KEYSTORE").orNull == null) {
+    logger.warn("release 正在使用仓库内演示 keystore；正式发布请设置 GHOST_KEYSTORE / GHOST_KEYSTORE_PASSWORD / GHOST_KEY_PASSWORD")
 }
 
 // 对齐本机 Gradle 缓存中的版本，离线也能构建

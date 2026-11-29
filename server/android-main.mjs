@@ -11,14 +11,55 @@
  * 就是设备上跑的那一个。
  */
 import { readFileSync } from 'node:fs';
-import { isAbsolute, resolve } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 import { loadConfig } from './config.mjs';
 import { createApp } from './app.mjs';
+import { createPythonBridgeHost } from './astrbot/index.mjs';
 
 const MIN_TOKEN = 16;
 const MIN_PASSWORD = 12;
 const DEMO_TOKENS = new Set(['', 'ghost-demo']);
 const DEMO_PASSWORDS = new Set(['', 'ghost-admin']);
+
+/**
+ * 随 APK 分发的 AstrBot 版本；与 `vendor/astrbot/VERSION` 一致。
+ * 设备上没有 vendor 目录（Python 包在 Chaquopy 的 asset 里），所以这里必须带一个常量，
+ * `tools/android-boot.test.mjs` 会断言它与仓库内 VERSION 相同，防止升级时漂移。
+ */
+export const BUNDLED_ASTRBOT_VERSION = '4.29.4';
+
+/** 进程内 AstrBot 的安装自检：依赖随包分发，没有 venv，也不允许再「安装」。 */
+export function bundledAstrBotPlatform() {
+  return {
+    installation: (rootDir) => ({
+      rootDir,
+      installed: true,
+      hasVenv: false,
+      hasAstrBotRoot: true,
+      python: 'bundled:chaquopy',
+      version: BUNDLED_ASTRBOT_VERSION,
+      installedAt: null,
+      pythonVersion: '3.12',
+      source: 'android-inprocess',
+      vendor: bundledVendor(),
+    }),
+    vendor: bundledVendor,
+  };
+}
+
+function bundledVendor() {
+  return {
+    dir: 'bundled:astrbot',
+    present: true,
+    packageDir: 'bundled:astrbot/astrbot',
+    version: BUNDLED_ASTRBOT_VERSION,
+    requirements: 'bundled:astrbot/requirements.txt',
+    hasRequirements: true,
+    dashboard: true,
+    license: true,
+    bundled: true,
+  };
+}
 
 function fail(message) {
   throw new Error(`[android] ${message}`);
@@ -78,6 +119,18 @@ export function parseLaunch(raw) {
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') fail('llm.baseUrl 只支持 http/https');
   }
 
+  // 平台 Python 桥：Java 侧先在 127.0.0.1 上起一个 JSON 服务，Node 通过它调到 Chaquopy。
+  // 没有它就只能关掉 AstrBot（进程内宿主不允许静默降级）。
+  let pythonBridge = null;
+  if (input.pythonBridge && typeof input.pythonBridge === 'object') {
+    const rawPort = input.pythonBridge.port;
+    if (rawPort === undefined || rawPort === null || rawPort === '') fail('pythonBridge.port 必填');
+    const bridgePort = port(rawPort, 0, 'pythonBridge.port');
+    const bridgeToken = String(input.pythonBridge.token ?? '');
+    if (bridgeToken.length < MIN_TOKEN) fail(`pythonBridge.token 至少 ${MIN_TOKEN} 位`);
+    pythonBridge = Object.freeze({ port: bridgePort, token: bridgeToken });
+  }
+
   return Object.freeze({
     dataDir,
     marketDir: resolve(String(input.marketDir ?? resolve(dataDir, 'market'))),
@@ -86,8 +139,9 @@ export function parseLaunch(raw) {
     bridgePort,
     adminPort,
     marketPort,
-    /** 进程内 AstrBot 还没接线前默认关掉：没有 pythonHost 时把它拉起来只会立即失败。 */
-    astrbot: input.astrbot === true,
+    pythonBridge,
+    /** 有 Python 桥就启用 AstrBot；没有时保持关闭，避免启动一个注定失败的运行时。 */
+    astrbot: input.astrbot === true || Boolean(pythonBridge),
     llm: llmUrl
       ? Object.freeze({
           baseUrl: llmUrl,
@@ -116,6 +170,9 @@ export function launchEnv(launch) {
     ASTRBOT_ENABLED: launch.astrbot ? '1' : '0',
     ASTRBOT_AUTO_START: launch.astrbot ? '1' : '0',
     ASTRBOT_MODE: 'local',
+    // 必须落在应用私有数据目录：默认值 server/data/astrbot 在设备上位于 nodejs-project 内，
+    // 而那个目录会随 APK 版本戳整体重拷，配置与会话会被清空。
+    ASTRBOT_HOME: join(launch.dataDir, 'astrbot'),
   };
   if (launch.llm) {
     env.LLM_BASE_URL = launch.llm.baseUrl;
@@ -132,14 +189,30 @@ export function launchEnv(launch) {
  * @param {object} [options]
  * @param {Console} [options.logger]
  * @param {object|null} [options.pythonHost] Chaquopy 注入的进程内 AstrBot 宿主
+ * @param {{installation?: Function, vendor?: Function}|null} [options.astrbotPlatform] 平台自检
  */
-export async function startAndroidServer(raw, { logger = console, pythonHost = null } = {}) {
+export async function startAndroidServer(
+  raw,
+  { logger = console, pythonHost = null, astrbotPlatform = null } = {},
+) {
   const launch = parseLaunch(raw);
   const config = loadConfig(launchEnv(launch));
+  // 平台层显式注入优先；否则按启动参数里的 Python 桥自建客户端。
+  const bridgeHost =
+    pythonHost ??
+    (launch.pythonBridge
+      ? createPythonBridgeHost({
+          port: launch.pythonBridge.port,
+          token: launch.pythonBridge.token,
+          logger,
+        })
+      : null);
+  const platform = astrbotPlatform ?? (bridgeHost ? bundledAstrBotPlatform() : null);
   const app = await createApp({
     config,
     logger,
-    pythonHost: pythonHost ?? globalThis.__ghostPythonHost ?? null,
+    pythonHost: bridgeHost ?? globalThis.__ghostPythonHost ?? null,
+    astrbotPlatform: platform,
   });
 
   const ready = {
@@ -149,6 +222,7 @@ export async function startAndroidServer(raw, { logger = console, pythonHost = n
     dataDir: config.dataDir,
     store: app.store?.kind ?? 'json',
     astrbot: config.astrbot.enabled ? 'enabled' : 'disabled',
+    astrbotHost: bridgeHost ? 'inprocess' : 'none',
     // 设备上的运行时探针：libnode 用 --with-intl=none 构建，Intl 缺失会影响 toLocaleString/localeCompare
     node: process.version,
     intl: typeof Intl !== 'undefined' ? 'yes' : 'no',

@@ -25,6 +25,7 @@ import { backupRoutes } from './routes/backup.mjs';
 import { trustRoutes } from './routes/trust.mjs';
 import { marketRoutes } from './routes/market.mjs';
 import { astrbotRoutes } from './routes/astrbot.mjs';
+import { pairRoutes } from './routes/pair.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_ADMIN_PORT = 8090;
@@ -40,6 +41,7 @@ const POST_ROUTES = [
   trustRoutes,
   marketRoutes,
   astrbotRoutes,
+  pairRoutes,
 ];
 
 function loadAdminHtml() {
@@ -59,6 +61,7 @@ export async function startAdmin(options = {}) {
   const store = options.store;
   const bridge = options.bridge ?? null;
   const astrbot = options.astrbot ?? null;
+  const agent = options.agent ?? null;
   const bridgeOnline = () => bridge?.isClientOnline?.() ?? false;
   const bridgeClients = () => bridge?.getClientCount?.() ?? 0;
   const rpc = (method, params, opts) => {
@@ -129,6 +132,7 @@ export async function startAdmin(options = {}) {
     store,
     bridge,
     astrbot,
+    agent,
     bridgeOnline,
     bridgeClients,
     rpc,

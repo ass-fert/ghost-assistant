@@ -1,8 +1,10 @@
 # 方案 A：把 Node 服务端搬进 APK
 
-> 状态：**M0 已在模拟器上跑通**——CI 产出 16 KB `libnode.so`，APK 内 Node 线程启动、
+> 状态：**M0/M1 已在模拟器上跑通**——CI 产出 16 KB `libnode.so`，APK 内 Node 线程启动、
 > `[ghost] READY` 正常，WebView 零配置连接 `127.0.0.1:8899`，设置里可切换「内置 / 远程」。
-> 桌面 `npm start` 模式不回归（boundary / lint / 179 单元 / 41 集成全绿）。
+> **M2 的 AstrBot 进程内桥也已打通**：Java 侧 `PythonBridgeServer` + Node 侧
+> `host/python-bridge.mjs`，设备上 `AstrBot` 以 inprocess 宿主运行、直连对话可用。
+> 桌面 `npm start` 模式不回归（boundary / lint / 201 单元 / 41 集成全绿）。
 
 ## 1. 一句话结论
 
@@ -218,10 +220,11 @@ M0 剩余（需要在 CI 产物落地后做，避免对着假二进制写代码�
 - **构建环境：GitHub Actions**。产物可复现、可缓存、不污染本机；本机不再装 WSL2/Docker。
 - **对齐门禁：硬性**。CI 在 strip 前后各跑一次 `tools/elf-align.mjs`，不通过即失败。
 - **桌面不回归**：`BIND_HOST` 默认 `0.0.0.0`，`npm test` / `e2e` 仍按原样跑。
+- **AstrBot 桥：做进程内**，用回环 line-JSON（`PythonBridgeServer` ↔ `host/python-bridge.mjs`），
+  不做 JNI 反向调用；依赖随 APK 分发，平台层注入 installation/vendor 自检。
 
 待决：
 
 1. **Node 版本**：workflow 默认 `OpenFlun/nodejs-mobile@v22.23.2`（与 `engines` 一致、有 `node:sqlite`）；
    若首次构建在 NDK 27 上失败，可回退官方 `nodejs-mobile` v18.20.4（更成熟但已 EOL）。
 2. **打样策略**：是否接受在 CI 产物出来前，先用 4 KB 预编译产物在**模拟器**上跑通链路（仅 debug）？
-3. **AstrBot 优先级**：M1 先关掉（推荐）还是必须首版就打通进程内桥？

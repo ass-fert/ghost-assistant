@@ -45,6 +45,7 @@ public class MainActivity extends Activity {
     private long lastBackPressedAt = 0L;
     private AppPermissions permissions;
     private KioskController kiosk;
+    private TtsEngine ttsEngine;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -52,6 +53,8 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         permissions = new AppPermissions(this);
         kiosk = new KioskController(this);
+        ttsEngine = new TtsEngine(this);
+        ttsEngine.setOnDone(() -> evaluateJsInPage("window.__ghostTtsDone&&window.__ghostTtsDone()"));
 
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         getWindow().setBackgroundDrawableResource(android.R.color.transparent);
@@ -190,6 +193,10 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         audioVad.stop();
+        if (ttsEngine != null) {
+            ttsEngine.shutdown();
+            ttsEngine = null;
+        }
         if (stageRenderer != null) stageRenderer.stop();
         if (assetServer != null) {
             assetServer.close();
@@ -232,6 +239,10 @@ public class MainActivity extends Activity {
 
     AudioVad audioVad() {
         return audioVad;
+    }
+
+    TtsEngine ttsEngine() {
+        return ttsEngine;
     }
 
     NativeStageRenderer stageRenderer() {

@@ -79,6 +79,7 @@
     <div class="brand"><span>幽</span><span>幽灵管家</span></div>
     <button class="tab active" data-section="dashboard">概览</button>
     <button class="tab" data-section="devices">设备</button>
+    <button class="tab" data-section="pairing">配对</button>
     <button class="tab" data-section="plugins">插件</button>
     <button class="tab" data-section="astrbot">AstrBot</button>
     <button class="tab" data-section="alerts">告警</button>
@@ -153,7 +154,7 @@ document.getElementById('refresh').addEventListener('click', () => refresh());
 
 /* ---------------- 路由 ---------------- */
 const TITLES = {
-  dashboard: '概览', devices: '设备', plugins: '插件', astrbot: 'AstrBot', alerts: '告警',
+  dashboard: '概览', devices: '设备', pairing: '设备配对', plugins: '插件', astrbot: 'AstrBot', alerts: '告警',
   memory: '长期记忆', audit: '审计与日志', config: '配置', backup: '备份与恢复',
 };
 
@@ -220,6 +221,45 @@ const renderers = {
         await post('/api/device/control', { deviceId: button.dataset.device, cmd: { state: button.dataset.on === '1' ? 'on' : 'off' } });
         show('devices');
       } catch (e) { alert(e.message); }
+    }));
+  },
+
+  async pairing(view) {
+    const [list, pending] = await Promise.all([api('/api/pair/list'), api('/api/pair/pending')]);
+    const items = list.items ?? [];
+    const remaining = pending.active ? Math.max(0, Math.round((pending.expiresAt - Date.now()) / 1000)) : 0;
+    view.innerHTML = `
+      <div class="panel"><h2>生成配对码 <span class="muted">一次性 · 5 分钟</span></h2>
+        <div class="row">
+          <button class="btn primary" id="pair-new">生成配对码</button>
+          <span class="muted" id="pair-status">${pending.active ? `当前配对码还有 ${remaining} 秒有效` : '当前没有有效配对码'}</span>
+        </div>
+        <pre id="pair-code-box" class="hidden"></pre>
+        <p class="muted" style="margin:10px 0 0">在平板「设置 → 连接 → 设备配对」输入这 6 位数字，即可换取该设备专属令牌。</p>
+      </div>
+      <div class="panel"><h2>已配对设备 <span class="muted">${items.length} 台</span></h2>
+        <table><thead><tr><th>名称</th><th>ID</th><th>首次配对</th><th>最近接入</th><th>状态</th><th></th></tr></thead><tbody>
+        ${items.map((d) => `<tr>
+          <td>${esc(d.name)}</td><td class="muted">${esc(d.id)}</td>
+          <td class="muted">${when(d.createdAt)}</td><td class="muted">${when(d.lastSeenAt)}</td>
+          <td>${d.revoked ? badge('已撤销', 'danger') : badge('有效', 'ok')}</td>
+          <td>${d.revoked ? '' : `<button class="btn danger" data-pair-revoke="${esc(d.id)}">撤销</button>`}</td>
+        </tr>`).join('') || '<tr><td colspan="6" class="muted">还没有设备配对，生成配对码后在平板上输入即可</td></tr>'}
+        </tbody></table>
+      </div>`;
+    const box = view.querySelector('#pair-code-box');
+    view.querySelector('#pair-new').addEventListener('click', async () => {
+      try {
+        const result = await post('/api/pair/code', {});
+        box.classList.remove('hidden');
+        box.textContent = `配对码：${result.code}\n有效至：${when(result.expiresAt)}`;
+        document.getElementById('pair-status').textContent = `配对码 ${result.code} 已生成`;
+      } catch (e) { alert(e.message); }
+    });
+    view.querySelectorAll('[data-pair-revoke]').forEach((button) => button.addEventListener('click', async () => {
+      if (!confirm('撤销后该设备必须重新配对，继续？')) return;
+      try { await post('/api/pair/revoke', { id: button.dataset.pairRevoke }); show('pairing'); }
+      catch (e) { alert(e.message); }
     }));
   },
 

@@ -85,6 +85,8 @@ function firstLanAddress() {
  * @param {Function} [options.transportFactory] 传输工厂（http / direct），测试注入
  * @param {Function} [options.installer] 测试注入
  * @param {Function} [options.clientFactory] 测试注入
+ * @param {Function} [options.installationInspector] 平台自带的安装自检；APK 内运行时由平台层注入
+ * @param {Function} [options.vendorInspector] 平台自带的源码自检；APK 内运行时由平台层注入
  */
 export function createAstrBotRuntime({
   store = memoryStore(),
@@ -98,6 +100,8 @@ export function createAstrBotRuntime({
   transportFactory = createTransport,
   installer = installAstrBot,
   clientFactory = createAstrBotClient,
+  installationInspector = inspectInstallation,
+  vendorInspector = inspectVendor,
 } = {}) {
   const baseDefaults = normalizeSettings({}, { ...ASTRBOT_DEFAULTS, ...defaults });
   const stored = store.getConfig?.(SETTINGS_KEY, null);
@@ -142,7 +146,7 @@ export function createAstrBotRuntime({
   }
 
   function installation() {
-    return inspectInstallation(settings.rootDir, { vendorDir });
+    return installationInspector(settings.rootDir, { vendorDir });
   }
 
   function getHost() {
@@ -338,6 +342,14 @@ export function createAstrBotRuntime({
   }
 
   function ensureInstalled() {
+    // 进程内运行时没有 venv、也不能 spawn pip：依赖随 APK 分发，「安装」这个动作不存在。
+    if (hostKind === HOST_KINDS.inprocess) {
+      return Promise.reject(
+        new AstrBotError('进程内运行时不需要安装依赖（Python 依赖随 APK 分发）', {
+          code: 'ASTRBOT_INPROCESS_NO_INSTALL',
+        }),
+      );
+    }
     if (installPromise) return installPromise;
     installPromise = (async () => {
       installState.status = 'running';
@@ -408,7 +420,7 @@ export function createAstrBotRuntime({
       running: currentState === 'running',
       installed: install.installed,
       installation: install,
-      vendor: inspectVendor(vendorDir),
+      vendor: vendorInspector(vendorDir),
       host: { kind: hostKind, direct: Boolean(host?.hasDirectChat) },
       // 兼容旧后台字段：process 仍是宿主进程/运行时的状态快照。
       process: hostStatus,

@@ -4,6 +4,7 @@
  */
 import { splitSentences } from '../agent/index.mjs';
 import { isHighRisk } from '../devices/index.mjs';
+import { normalizeTouchZone, pickTouchLine, readTouchMemory, writeTouchMemory } from './touch.mjs';
 
 const RISK_TIMEOUT_MS = 12000;
 const PLUGIN_TIMEOUT_MS = 5000;
@@ -188,7 +189,15 @@ export function createSession(bridge, socket) {
     }
 
     if (message.type === 'live2d_tap') {
-      later(() => speak('嗯？我在听。', 'happy'), 220);
+      // 视觉反馈由平板本地立即完成；这里只回一句「有记忆」的台词。
+      // 120ms 只为错开动作起手，不承担「即时性」。
+      const picked = pickTouchLine({
+        zone: normalizeTouchZone(message.zone),
+        memory: readTouchMemory(bridge.store),
+        now: Date.now(),
+      });
+      writeTouchMemory(bridge.store, picked.memory);
+      later(() => speak(picked.text, picked.emotion, { source: 'touch', zone: normalizeTouchZone(message.zone) }), 120);
       return;
     }
 

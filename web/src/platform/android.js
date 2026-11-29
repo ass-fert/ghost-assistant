@@ -38,6 +38,23 @@ export function createAndroidPlatform(shell = globalThis.GhostShell) {
     startVoiceWatch: () => call(shell, 'startVoiceWatch', false) !== false,
     stopVoiceWatch: () => call(shell, 'stopVoiceWatch', undefined),
 
+    /** 系统 TTS：WebView 的 SpeechSynthesis 多数为空实现，播报优先走这里。 */
+    tts: {
+      available: () => Boolean(call(shell, 'ttsAvailable', false)),
+      /** 设备已装的中文音色（value 为引擎内音色名，speak 时原样回传）。 */
+      voices: () => {
+        try {
+          const list = JSON.parse(call(shell, 'ttsVoices', '[]'));
+          return Array.isArray(list) ? list : [];
+        } catch {
+          return [];
+        }
+      },
+      speak: (text, rate, voice) =>
+        Boolean(call(shell, 'ttsSpeak', false, String(text ?? ''), Number(rate) || 1, String(voice ?? ''))),
+      stop: () => call(shell, 'ttsStop', undefined),
+    },
+
     /** 原生 VAD 回调：包住全局钩子，便于以后换实现而不改调用方。 */
     onVoiceLevel: (handler) => { globalThis.__ghostVoiceLevel = handler; },
     onVoiceEvent: (handler) => { globalThis.__ghostVoice = handler; },

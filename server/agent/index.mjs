@@ -16,6 +16,7 @@ import { guessEmotion } from './text.mjs';
 import { executeTool, MAX_TOOL_CALLS, TOOL_DEFINITIONS } from './tools.mjs';
 import { runRules } from './rules.mjs';
 import { isLocalIntent } from './intent.mjs';
+import { createSkillLayer } from './skills/index.mjs';
 import {
   ROOM_CN,
   deviceLabel,
@@ -35,6 +36,13 @@ export class Agent {
     this.envLlm = llm || null;
     this.llm = readStoredLlm(store) ?? this.envLlm;
     this.maxToolCalls = Math.max(1, Number(maxToolCalls) || MAX_TOOL_CALLS);
+    // 确定性技能层：命中就不调模型，指标落 store 并打日志。
+    this.skills = createSkillLayer({ store, logger });
+  }
+
+  /** 技能命中与 LLM 跳过率（后台可查）。 */
+  skillMetrics() {
+    return this.skills.metrics.snapshot();
   }
 
   get llmEnabled() {
@@ -99,8 +107,12 @@ export class Agent {
 
     let result = null;
 
-    // 开放对话优先交给内置 AstrBot；设备/场景/传感器仍由本地 Agent 保证可控。
-    if (this.astrbotEnabled && !isLocalIntent(utterance)) {
+    // 0) 确定性技能：命中即执行，不产生任何模型调用。
+    const skill = await this.skills.run(utterance, ctx);
+    if (skill) {
+      result = skill;
+    } else if (this.astrbotEnabled && !isLocalIntent(utterance)) {
+      // 开放对话优先交给内置 AstrBot；设备/场景/传感器仍由本地 Agent 保证可控。
       try {
         const reply = await this.astrbot.chat(utterance);
         const speech = String(reply?.text ?? '').trim();
@@ -127,6 +139,7 @@ export class Agent {
     }
 
     if (!result) return { ok: false, reason: 'no_reply' };
+    this.skills.metrics.reply(result.source ?? 'agent');
     if (result.speech) {
       ctx.speak?.(result.speech, result.emotion ?? 'neutral');
       this.store.addChat({
@@ -291,4 +304,5 @@ export class Agent {
 export { TOOL_DEFINITIONS, MAX_TOOL_CALLS, TOOL_TIMEOUT_MS } from './tools.mjs';
 export { splitSentences } from './text.mjs';
 export { LLM_CONFIG_KEYS, LLM_DEFAULT_MODEL, maskLlmStatus, normalizeBaseUrl, normalizeLlmPatch } from './llm.mjs';
+export { createSkillLayer, SKILLS as SKILL_DEFINITIONS, matchSkill, summarizeMetrics } from './skills/index.mjs';
 export default Agent;

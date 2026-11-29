@@ -23,9 +23,9 @@
 │    ├─ kernel/      结构化日志                                                        │
 │    ├─ devices/     设备目录、风险判定、名称解析（无内部依赖）                          │
 │    ├─ store/       schema / json/sqlite 驱动 / 按领域拆分的 repos / Store 门面        │
-│    ├─ agent/       llm 客户端 + 配置掩码、tools、rules、text、intent（本地意图）
+│    ├─ agent/       llm 客户端 + 配置掩码、tools、rules、text、intent、skills/（确定性技能 + 指标）
 │    ├─ astrbot/     内置 AstrBot 运行时：settings / vendor / installer / supervisor / client / runtime
-│    ├─ bridge/      createBridge() 实例：设备缓存、连接集合、RPC 等待表、单连接会话     │
+│    ├─ bridge/      createBridge() 实例：设备缓存、连接集合、RPC、单连接会话、pairing（一机一令牌）、touch（触摸台词）
 │    ├─ admin/       http 基础件、auth（Basic/Cookie/CSRF/锁定）、routes/* 按资源路由   │
 │    ├─ market/      zip、keys、catalog（扫描/签名）、index（HTTP）                     │
 │    └─ selftest.mjs 41 项集成测试（自建 store/端口，不经过 start.mjs）                 │
@@ -109,7 +109,7 @@ export async function renderXxx(ctx, body, nav) {
 
 | 模块 | 职责 | 关键接口 |
 | --- | --- | --- |
-| `bridge/index.js` | WS 桥实例 | `createBridge({ port, token, store, agent })` → `start/close/sendRpc/getRuntimeInfo` |
+| `bridge/index.js` | WS 桥实例（主令牌 + 一机一令牌） | `createBridge({ port, token, store, agent })` → `start/close/sendRpc/getRuntimeInfo`；`createPairingCode/revokePairedDevice` |
 | `store/index.js` | 数据层入口 | `openStore({ dataDir, engine })` → `Store` 门面 |
 | `store/repos/*` | 各表读写 | 纯函数 `(store, ...args)` |
 | `admin/index.js` | 后台装配 | `startAdmin({ port, store, password, bridge })` |
@@ -127,7 +127,7 @@ export async function renderXxx(ctx, body, nav) {
 | --- | --- |
 | `npm run boundary` | 分层矩阵、公共入口、循环依赖、未声明依赖、兼容壳 |
 | `npm run lint` | `no-undef` / `no-unused-vars`（零预设，CI 必跑） |
-| `npm run test:unit` | 告警 DSL、ZIP、协议、平台、模型目录、插件验签与运行时、静态服务、设置模型/预设、开发者锁、日志脱敏、模型服务配置、面板契约与权限、配置、AstrBot（153 项） |
+| `npm run test:unit` | 告警 DSL、ZIP、协议、平台、模型目录、插件验签与运行时、静态服务、设置模型/预设、开发者锁、日志脱敏、模型服务配置、面板契约与权限、配置、AstrBot、Python 桥、触摸、技能、配对（201 项） |
 | `npm run test:integration` | store 双后端、bridge、admin 鉴权/CSRF/RPC、market、agent、模型服务通道（41 项） |
 | `npm test` | 以上四项，CI 必跑 |
 | `node tools/e2e.mjs` | 启动 → 连接 → 对话 → 告警 → 插件安装 → 控制台历史 → 刷新恢复 |

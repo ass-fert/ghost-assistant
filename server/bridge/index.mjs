@@ -8,6 +8,7 @@ import { createServer } from 'node:http';
 import { WebSocketServer } from 'ws';
 import { DEFAULT_CATALOG, isHighRisk } from '../devices/index.mjs';
 import { createSession } from './session.mjs';
+import { consumePairingCode, verifyDeviceToken } from './pairing.mjs';
 
 const ROOM_NAMES = { living_room: '客厅', bedroom: '卧室', entry: '玄关' };
 const RPC_TIMEOUT_MS = 8000;
@@ -25,12 +26,93 @@ function sendJson(res, status, body) {
   res.end(text);
 }
 
+function verifyBridgeToken(bridge, token) {
+  if (!token) return null;
+  // 主令牌（运维/后台）与一机一令牌并存：老安装不需要立刻迁移。
+  if (token === bridge.token) return { master: true, id: 'master', name: '主令牌' };
+  if (!bridge.store) return null;
+  try {
+    return verifyDeviceToken(bridge.store, token);
+  } catch {
+    return null;
+  }
+}
+
 function isAuthorized(bridge, req, url) {
   const token = url.searchParams.get('token');
-  if (token && token === bridge.token) return true;
+  if (token && verifyBridgeToken(bridge, token)) return true;
   const auth = req.headers.authorization ?? '';
   const expected = `Basic ${Buffer.from(`ghost:${bridge.token}`).toString('base64')}`;
   return auth === expected;
+}
+
+function readJsonBody(req, limit = 8 * 1024) {
+  return new Promise((resolvePromise, rejectPromise) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > limit) {
+        rejectPromise(new Error('请求体过大'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      try {
+        resolvePromise(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {});
+      } catch {
+        rejectPromise(new Error('请求体不是合法 JSON'));
+      }
+    });
+    req.on('error', rejectPromise);
+  });
+}
+
+/**
+ * 配对接口：唯一不需要令牌的写接口，凭 6 位配对码换设备令牌。
+ * 限流放在内存里（单进程）：同一 IP 每分钟最多 10 次尝试。
+ */
+function handlePair(bridge, req, res) {
+  if (req.method !== 'POST') {
+    sendJson(res, 405, { error: { code: 'METHOD_NOT_ALLOWED', message: '只支持 POST' } });
+    return;
+  }
+  const ip = req.socket.remoteAddress ?? '';
+  const now = Date.now();
+  const bucket = bridge.pairAttempts?.get(ip) ?? { count: 0, resetAt: now + 60_000 };
+  if (now > bucket.resetAt) {
+    bucket.count = 0;
+    bucket.resetAt = now + 60_000;
+  }
+  bucket.count += 1;
+  bridge.pairAttempts?.set(ip, bucket);
+  if (bucket.count > 10) {
+    sendJson(res, 429, { error: { code: 'RATE_LIMITED', message: '配对尝试过于频繁，请稍后再试' } });
+    return;
+  }
+  readJsonBody(req)
+    .then((body) => {
+      const result = consumePairingCode({
+        store: bridge.store,
+        code: body?.code,
+        name: body?.name,
+        now,
+        ip,
+      });
+      if (!result) {
+        sendJson(res, 400, { error: { code: 'PAIR_INVALID', message: '配对码无效或已过期' } });
+        return;
+      }
+      bridge.log(`device paired: ${result.device.name} (${result.device.id})`);
+      sendJson(res, 200, {
+        ok: true,
+        device: { id: result.device.id, name: result.device.name },
+        token: result.token,
+      });
+    })
+    .catch((error) => sendJson(res, 400, { error: { code: 'BAD_REQUEST', message: error.message } }));
 }
 
 function createHttpHandler(bridge) {
@@ -40,6 +122,10 @@ function createHttpHandler(bridge) {
       url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
     } catch {
       sendJson(res, 400, { error: { code: 'BAD_URL', message: '请求地址不合法' } });
+      return;
+    }
+    if (url.pathname === '/api/pair') {
+      handlePair(bridge, req, res);
       return;
     }
     if (!isAuthorized(bridge, req, url)) {
@@ -100,6 +186,8 @@ export function createBridge({
     closing: false,
     seq: 0,
     rpcSeq: 0,
+    /** 配对接口的 IP 限流桶（单进程内存即可）。 */
+    pairAttempts: new Map(),
   };
 
   bridge.log = (...args) => logger.log('[bridge]', ...args);
@@ -189,18 +277,22 @@ export function createBridge({
         return;
       }
       const requestToken = url.searchParams.get('token');
-      if (url.pathname !== '/ws' || requestToken !== bridge.token) {
+      const device = verifyBridgeToken(bridge, requestToken);
+      if (url.pathname !== '/ws' || !device) {
         socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
         socket.destroy();
         return;
       }
       wss.handleUpgrade(req, socket, head, (ws) => {
+        ws.ghostDevice = device;
         wss.emit('connection', ws, req);
       });
     });
 
     wss.on('connection', (socket) => {
-      bridge.log(`client connected (${bridge.sessions.size + 1})`);
+      const device = socket.ghostDevice;
+      const label = device && !device.master ? `（${device.name}）` : '';
+      bridge.log(`client connected (${bridge.sessions.size + 1})${label}`);
       createSession(bridge, socket);
     });
 
@@ -273,3 +365,14 @@ export function createBridge({
 
   return bridge;
 }
+
+/** 设备配对：后台签发配对码、列出与撤销设备；传输层细节留在 pairing.mjs。 */
+export {
+  createPairingCode,
+  readPairingCode,
+  listPairedDevices,
+  publicDevices,
+  revokePairedDevice,
+  PAIR_CODE_TTL_MS,
+  MAX_PAIRED_DEVICES,
+} from './pairing.mjs';

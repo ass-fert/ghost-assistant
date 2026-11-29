@@ -121,6 +121,30 @@ $env:Path="$env:JAVA_HOME\bin;$env:Path"
 发布签名使用仓库内演示 keystore（口令 `ghost-release-demo`，别名 `ghost`），
 正式发布请替换为自己的密钥并把口令放到环境变量/CI secret，不要沿用演示密钥。
 
+#### 平板内自包含运行（Node + 进程内 AstrBot）
+
+默认 APK 只是客户端。要让平板自己跑服务端（不需要电脑），用两个开关构建：
+
+```powershell
+$env:JAVA_HOME="C:\Program Files\Java\jdk-21.0.12.1"
+$env:ANDROID_HOME="$env:LOCALAPPDATA\Android\Sdk"
+$env:GHOST_PYTHON="C:\Users\<你>\AppData\Local\Python\python312\python.exe"
+cd android
+.\gradlew.bat :app:assembleDebug -PghostNode=on -PghostAstrBot=on
+```
+
+- `-PghostNode=on`：把 16 KB 对齐的 `libnode.so`（CI 产物，放 `app/libs/libnode/<abi>/`）
+  与 `server/` 打进 APK，启动即在 `127.0.0.1:8899` 起 WebSocket 桥，界面零输入自动连接；
+- `-PghostAstrBot=on`：把 Chaquopy + Python 3.12 + 内嵌 AstrBot 打进 APK；
+  `NodeRunner` 会先起一个只监听回环的 Python 桥，Node 通过它拉起进程内 AstrBot 并直连对话
+  （协议与验收见 [docs/ASTRBOT-INPROCESS.md](docs/ASTRBOT-INPROCESS.md)）；
+- `-PghostAbi=arm64-v8a`：只打真机 ABI（推荐发布，体积约减半）；模拟器调试用
+  `-PghostAbi=x86_64`；不传则双 ABI 都打；
+- 不带开关的构建约 15 MB；只带 Node（arm64）约 93 MB；Node + AstrBot 双 ABI 约 332 MB；
+  只打真机再传 `-PghostAbi=arm64-v8a` 可进一步减小体积。
+
+`logcat -s GhostNode GhostPythonBridge` 可看到 `[ghost] READY {"astrbotHost":"inprocess",…}`。
+
 ### 内嵌 AstrBot
 
 服务端把 AstrBot 源码内嵌在 `vendor/astrbot/`，并作为**可托管的子运行时**与主服务一起启停：
@@ -201,10 +225,11 @@ AstrBot 的模型提供商、插件、知识库等仍在其自身面板里配置
 
 | 模块 | 现在能做什么 |
 | --- | --- |
-| 对话 | 文本/语音输入 → `asr_result` → **内置 AstrBot**（未就绪时回退本地 LLM/规则）→ 逐句 `tts_speak` → 字幕 + 嘴型 + 动作 |
-| AstrBot | 源码内嵌的 Python AstrBot：自动安装依赖、启停/重启、Dashboard 登录与 OpenAPI Key 签发、崩溃重启、日志、后台可视化配置与远程模式 |
-| 形象 | 默认「缘」，支持 **ZIP 运行时导入**（原生落盘 + 热重载，贴图自动降到 2048）；程序化待机摆头/呼吸/眨眼 |
-| 语音 | Web Speech ASR/TTS；麦克风电平反馈、回声消除/降噪约束、AudioRouter（同一时刻一路占用麦克风） |
+| 对话 | 文本/语音输入 → `asr_result` → **技能层命中则直接执行（不调模型）** → 否则内置 AstrBot（未就绪回退本地 LLM/规则）→ 逐句 `tts_speak` → 字幕 + 嘴型 + 动作 |
+| 技能 | 8 条确定性技能（晚安/回家/观影/离家/温湿度/报时/日期/设备清单）；命中即执行、跳过 LLM；命中数与跳过率落 store 并打日志；高风险步骤仍强制屏幕确认 |
+| AstrBot | 源码内嵌的 Python AstrBot：桌面托管子进程，**平板内通过回环 Python 桥以进程内宿主运行**；自动安装依赖、启停/重启、Dashboard 登录与 OpenAPI Key 签发、崩溃重启、日志、后台可视化配置与远程模式 |
+| 形象 | 默认「缘」，支持 **ZIP 运行时导入**（原生落盘 + 热重载，贴图自动降到 2048）；程序化待机摆头/呼吸/眨眼；触摸按「头 / 身 / 舞台」分区，本地动作与表情同帧反馈，台词由服务端按记忆挑选 |
+| 语音 | ASR 走 Web Speech；**播报优先系统 TTS（Android 原生，音色可在设置里从设备已装中文语音包中选择；语音包缺失时退回静音模拟）**；麦克风电平反馈、回声消除/降噪约束、AudioRouter（同一时刻一路占用麦克风） |
 | 家居 | 设备开关/滑杆、场景、增删设备、离线校验、capabilities 校验、高风险二次确认、`risk_confirm` 回传 |
 | 告警 | DSL 规则（`> < >= <= == != && || ! ()` + `for 120s`）、持续判定、冷却、severity、事件落库与播报 |
 | 历史 | IndexedDB 时序点、1h/24h/7d/30d、raw/avg/max/min、SVG 折线/柱状、统计摘要、演示数据 |
@@ -213,13 +238,14 @@ AstrBot 的模型提供商、插件、知识库等仍在其自身面板里配置
 | 插件执行 | WASM Worker 沙盒，16MB 内存上限、800ms 超时（固定）、`plugin_init` / `plugin_on_tool_call` |
 | 市场 | 列表/详情/下载/吊销、官方签名校验、公钥 TOFU 导入、自定义源；市场包仅允许纯 UI 插件 |
 | 后台 | Basic + 会话 Cookie + CSRF + Origin 校验、5 次失败锁 5 分钟；设备/插件/告警/记忆/审计/日志/配置/备份 |
+| 设备身份 | 一机一令牌：后台「配对」页生成 5 分钟一次性码，平板输入后换专属令牌；服务端只存 sha256，撤销后 HTTP 与 WS 同时失效 |
 | Agent | OpenAI 兼容 LLM、5 个工具、5 轮上限、3s/15s 超时、`role=tool` 续推、记忆注入、`tool_audit`、规则兜底 |
 | 数据 | 30 天原始 → 1 年小时聚合、导出/恢复、清空、存储占用 |
 | 系统 | 维护模式、开发者模式、前台服务常驻；麦克风/通知/联系人/电话/短信/定位/蓝牙/媒体/悬浮窗/所有文件等权限按需申请；设备所有者时 Kiosk Lock Task |
 | 架构 | `npm run boundary` 检查分层矩阵、公共入口、循环依赖、未声明依赖与兼容壳，CI 必跑 |
 | 配置 | `server/config.mjs` 是唯一环境变量入口；生产模式拒绝演示 TOKEN/密码 |
 | 面板 | 最右 60px 面板栏 + 352px 右列；「家」是自带面板，下载插件经 `ui.panel` + `ui:panel` 进栏；关闭 / 使用 / 卸载、空态恢复、单面板失败隔离与上次面板记忆 |
-| 设置 | 一级 5 行（连接 / 助手 / 外观 / 高级 / 开发者），二级页承载 19 项日常参数；服务来源可在「内置服务 / 远程服务」间切换；模型服务可在平板填 Key 并测连通；开发者区由软锁保护，内置运行日志与脱敏诊断包 |
+| 设置 | 一级 5 行（连接 / 助手 / 外观 / 高级 / 开发者），二级页承载 19 项日常参数；服务来源可在「内置服务 / 远程服务」间切换；远程连接支持 6 位配对码换一机一令牌；模型服务可在平板填 Key 并测连通；开发者区由软锁保护，内置运行日志与脱敏诊断包 |
 
 ## 3. 规范映射
 
@@ -349,17 +375,19 @@ LLM 未配置或不可达时走内置意图规则；配置后启用 Function Cal
 验证（详细分层见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)）：
 
 ```bash
-npm test                # 边界检查 + ESLint + 153 项单元/安全测试 + 41 项集成测试
+npm test                # 边界检查 + ESLint + 201 项单元/安全测试 + 41 项集成测试
 npm run boundary        # 只跑模块边界
 npm run lint            # no-undef / no-unused-vars（CI 必跑）
-npm run test:unit       # 告警 DSL / 设置模型 / 开发者锁 / 日志脱敏 / 插件运行时 / 静态服务 / 配置 / AstrBot
+npm run test:unit       # 告警 DSL / 设置 / 插件 / AstrBot / Python 桥 / 触摸 / 技能 / 配对
 npm run test:integration
 node tools/e2e.mjs      # 端到端：连接→对话→告警→插件→历史→刷新恢复
 node tools/smoke.mjs    # 界面冒烟：设置、7 个控制台标签、ui-engine 全节点
+npm run device:selftest # 真机/模拟器闭环：桥鉴权 / AstrBot / 配对 / 插件 / 告警 / 市场 / 触摸 / 技能
 ```
 
 `e2e.mjs` / `smoke.mjs` 需要先启动 `npm run web` 与 `npm start`；
 浏览器默认探测本机 Edge / Chrome，也可用 `BROWSER_PATH` 指定可执行文件（不属于 CI）。
+`device:selftest` 需要 debuggable 构建已安装并启动（用 `adb` 读设备凭据，跑完自动撤销测试设备）。
 
 ## 6. 目录
 
@@ -377,9 +405,9 @@ web/                       平板界面（零构建 ESM）
                            developer）、dev-lock、字段渲染、运行日志
   src/pages/console/       控制台壳层 + 7 个标签页
   src/core/                protocol / bus / client / db（驱动拆分）/ home / alerts（parser+engine）/
-                           voice / avatar / native-avatar / models / model-import / market /
-                           settings-schema（设置模型）/ log-buffer（运行日志）/ ws-url（地址与令牌）/
-                           ui-engine（format/address/table/chart）
+                           voice / avatar / native-avatar / touch（触摸分区）/ models / model-import /
+                           market / settings-schema（设置模型）/ log-buffer（运行日志）/
+                           ws-url（地址与令牌）/ ui-engine（format/address/table/chart）
   src/core/plugins/        index（公共入口）/ zip / verify / permissions / runtime / manager
   src/core/db/             index / schema / idb-driver / fallback-driver
   src/core/alerts/         parser / engine
@@ -390,24 +418,29 @@ server/                    进程入口 + 组合根 + 领域
   kernel/                  结构化日志
   devices/                 设备目录、风险判定、名称解析
   store/                   schema / helpers / security / json-store / sqlite / repos / facade
-  agent/                   llm / tools / rules / text / intent
+  agent/                   llm / tools / rules / text / intent / skills（定义·匹配·执行·指标）
   astrbot/                 settings / vendor / astrbot-config / installer / supervisor / client / runtime
+                           / host（process·inprocess·python-bridge）/ transport（http·direct）
                            （公共入口 index.mjs）
-  bridge/                  createBridge 实例 + 单连接会话
+  bridge/                  createBridge 实例 + 单连接会话 + pairing（一机一令牌）+ touch（触摸台词）
   admin/                   http / auth / live2d / routes/*
   market/                  zip / keys / catalog / index
 vendor/astrbot/            AstrBot 4.29.4 内嵌源码（第三方，AGPL）+ requirements/LICENSE/SOURCE.json
 android/
   app/src/main/java/       MainActivity / ShellBridge / AppPermissions / KioskController /
-                           SystemIntents / AudioVad / AssetServer / ImportedModels /
-                           NativeStageRenderer / GhostService
+                           SystemIntents / AudioVad / TtsEngine / AssetServer / ImportedModels /
+                           NativeStageRenderer / GhostService / NodeRunner
+  app/src/astrbot/java/    AstrBotHost（Chaquopy 桥）+ PythonBridgeServer（回环 line-JSON 服务）
+  app/src/main/python/     ghost_astrbot（进程内 AstrBot 宿主）
   app/src/main/cpp/        Cubism Native 接入层（JNI、Delegate、Model、View、渲染）
   third_party/cubism/      Cubism SDK 5-r.5（Core / Framework / Common / shaders）
+deploy/                    systemd unit + 生产环境变量模板
 dist/                      APK
 docs/                      截图、验收对照、ARCHITECTURE.md、MODULES.md、SECURITY.md
-tools/                     boundary / unit.test / security.test / config.test / astrbot.test /
-                           e2e / smoke / check / 模型预处理 / 示例插件生成
+tools/                     boundary / 单元测试（含 python-bridge / touch / skills / tts / pairing）/
+                           device-selftest（真机闭环）/ e2e / smoke / 模型预处理 / 示例插件生成
 .github/workflows/ci.yml   CI：边界 + 单元/安全 + 集成
+.github/workflows/release.yml  发布：签名密钥注入 + libnode 产物 + 对齐校验
 ```
 
 ## 7. 原生 Cubism 渲染层
@@ -492,30 +525,53 @@ APK 内不再用 `http://appassets...` 直接加载页面（非安全上下文�
 ## 8. 生产部署检查清单
 
 - [ ] `GHOST_ENV=production`；`TOKEN` ≥ 32 位随机值，`ADMIN_PASSWORD` ≥ 16 位，均放入 secret 管理，不写进仓库。
+- [ ] 平板用「设置 → 连接 → 设备配对」输入后台生成的一次性配对码；主 `TOKEN` 只留给后台与应急。
+- [ ] 在后台「配对」页确认设备清单，离职/设备丢失时立即撤销对应令牌（不是只换主令牌）。
 - [ ] 仅监听可信局域网；跨网访问必须前置 TLS 反向代理（`https/wss`），不要直接暴露 8899 / 8090 / 8091。
 - [ ] 关闭开发者模式；卸载或禁用所有 `unsigned` 插件。
 - [ ] 替换市场私钥（`market/keys/`，已 gitignore）并离线保存；官方公钥通过后台显式导入。
-- [ ] 替换 APK 签名 keystore，口令走 CI secret，不沿用仓库内演示密钥。
+- [ ] 发布包用 `release-apk` workflow 构建：`GHOST_KEYSTORE_BASE64` / `GHOST_KEYSTORE_PASSWORD` /
+      `GHOST_KEY_ALIAS` / `GHOST_KEY_PASSWORD` 走 CI secret，不沿用仓库内演示 keystore。
 - [ ] 备份 `server/data/ghost.db` 与 `market/`，并用后台导出/恢复做一次演练。
-- [ ] 定期轮换 `TOKEN`（平板端同步修改）与后台密码；离职/设备丢失时立即更换。
+- [ ] 定期轮换 `TOKEN`、后台密码与配对设备；离职/设备丢失时立即撤销。
 - [ ] 确认 Live2D SDK 与角色模型素材的授权范围。
+
+### 8.1 Linux 服务器（systemd）
+
+仓库带一份最小 unit 与 env 模板：
+
+```bash
+sudo useradd -r -s /usr/sbin/nologin ghost
+sudo mkdir -p /opt/ghost /etc/ghost /var/lib/ghost /var/lib/ghost-market
+sudo rsync -a --exclude node_modules --exclude server/data ./ /opt/ghost/
+cd /opt/ghost && sudo -u ghost npm ci --omit=dev
+sudo cp deploy/ghost.env.example /etc/ghost/ghost.env   # 改掉所有 CHANGE_ME
+sudo cp deploy/ghost.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now ghost
+journalctl -u ghost -f
+```
+
+unit 只允许写 `/var/lib/ghost` 与 `/var/lib/ghost-market`，其余走 `ProtectSystem=strict`；
+跨网访问仍必须在前置反代上终止 TLS。
 
 ## 9. 已知限制
 
-- **设备身份仍是单一共享 TOKEN**：桥不区分具体平板，先连上的客户端会被当作执行端。
-  生产部署必须把 8899 限制在受信网段；「一机一 token + 可吊销」的配对流程是下一阶段目标。
+- **主令牌仍是共享凭据**：配对已实现（一机一令牌、可单独撤销），但主 `TOKEN` 仍然存在，
+  供后台与应急使用；未迁移的老设备仍共用它。生产请只发配对码。
 - 服务端只提供 HTTP/WS，不内置 TLS 终止；生产需要反向代理或内网隔离。
-- 唤醒词仍未接 Porcupine（当前是原生能量 VAD 触发识别）；真实 PCM 嘴型与本地 TTS/VITS 未接，
-  WebView 中 TTS 通常不可用，会自动退化为按句长模拟播报。
+- 唤醒词仍未接 Porcupine（当前是原生能量 VAD 触发识别）；真实 PCM 嘴型与本地 TTS/VITS 未接。
+  播报在平板上走系统 TTS（需要系统中文语音包，缺失时静音模拟）；音色取自设备已装的中文语音包，
+  设置里可选「自动 / 具体音色」，浏览器仍用 Web Speech 音色列表。
 - WASM 沙盒用 Worker + 超时终止实现资源限制，没有做指令级 fuel 计量；ABI 是规范 7.3 的实用子集。
 - 真实 MQTT / Home Assistant / 串口适配器未接入，设备目录由内置 `ha_mqtt` 模拟。
 - 后台的配置/信任公钥/记忆仍以服务端存储为准，与平板端本地数据尚未合并。
 - 未签名插件与 `ws://` 仅适合家庭内网联调，生产需 `wss://` + 正式签名密钥。
-- AstrBot 源码已内嵌，但首次安装仍需 Python 3.12+ 与网络来装 Python 依赖（约数百 MB）；
-  离线部署可预先准备 `server/data/astrbot/venv`，或改用「远程 AstrBot」模式。
+- AstrBot 源码已内嵌：桌面首次安装仍需 Python 3.12+ 与网络来装 Python 依赖（约数百 MB），
+  离线部署可预先准备 `server/data/astrbot/venv`；平板构建（`-PghostAstrBot=on`）则把依赖
+  直接打进 APK，但首次仍需在 AstrBot 面板里配置一个模型提供商（应用内 LLM 配置不会自动同步）。
 - AstrBot 采用 AGPL-3.0-or-later，分发/商用前请自行确认其许可证义务。
 - 发布签名使用仓库内演示 keystore，正式发布必须替换。
-- 未提供 systemd / Docker / 安装包等部署制品，当前以 `npm start` 进程方式运行。
+- 已提供 systemd unit 与 env 模板（`deploy/`）；未提供 Docker 镜像与桌面安装包。
 - 模型为「缘」（用户提供）；正式发布请确认素材授权，替换模型改 `web/src/core/models.js`。
 - Cubism Native SDK 文件受 Live2D 授权约束，仅可在已获授权的范围内使用与分发。
 

@@ -15,41 +15,8 @@ export async function runRules(agent, text, ctx) {
   const control = (deviceId, cmd, options) =>
     ruleControl(agent, ctx, byId.get(deviceId), deviceId, cmd, options);
 
-  if (/晚安|睡觉|睡眠/.test(utterance)) {
-    await control('light_living_01', { state: 'off' });
-    await control('light_bed_01', { state: 'off' });
-    await control('curtain_living_01', { state: 'closed', value: 0 });
-    await control('ac_living_01', { state: 'on', value: 27 });
-    return { speech: '晚安。灯都关了，空调调到 27 度，做个好梦。', emotion: 'happy', source: 'rule' };
-  }
-  if (/回家/.test(utterance)) {
-    await control('light_living_01', { state: 'on', value: 70 });
-    await control('ac_living_01', { state: 'on', value: 26 });
-    await control('curtain_living_01', { state: 'open', value: 80 });
-    return { speech: '欢迎回家，客厅已经准备好了。', emotion: 'happy', source: 'rule' };
-  }
-  if (/观影|看电影/.test(utterance)) {
-    await control('light_living_01', { state: 'on', value: 18 });
-    await control('curtain_living_01', { state: 'closed', value: 0 });
-    await control('ac_living_01', { state: 'on', value: 25 });
-    return { speech: '观影模式已开启，灯光调暗了。', emotion: 'happy', source: 'rule' };
-  }
-  if (/离家|出门/.test(utterance)) {
-    await control('light_living_01', { state: 'off' });
-    await control('light_bed_01', { state: 'off' });
-    await control('ac_living_01', { state: 'off' });
-    await control('curtain_living_01', { state: 'closed', value: 0 });
-    return { speech: '已关闭灯光、空调和窗帘。路上小心。', emotion: 'neutral', source: 'rule' };
-  }
-
-  if (/温度|几度|室温|湿度|空气/.test(utterance)) {
-    const sensor = byId.get('sensor_living_01') ?? devices.find((device) => device.deviceType === 'sensor') ?? {};
-    const temp = Number(sensor?.value ?? 24.6).toFixed(1);
-    const humidity = sensor?.extra?.humidity ?? 52;
-    const ac = byId.get('ac_living_01');
-    const acPart = ac && isOn(ac) ? `空调设在 ${Math.round(ac.value)} 度。` : '空调现在是关着的。';
-    return { speech: `客厅 ${temp} 度，湿度 ${humidity}%。${acPart}`, emotion: 'neutral', source: 'rule' };
-  }
+  // 场景（晚安 / 回家 / 观影 / 离家）与温湿度、时间、设备清单属于「确定性技能」，
+  // 在 Agent 的 skills 层先处理；这里只保留设备级控制与闲聊兜底。
 
   const deviceId = findDeviceId(utterance);
   if (deviceId) {

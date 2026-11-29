@@ -1,8 +1,21 @@
 /** 已登录的只读接口：统计、插件、设备、历史、配置、告警、日志、导出等。 */
 import { sendJson, clampLimit, clampOffset } from '../http.mjs';
+import { publicDevices, readPairingCode } from '../../bridge/index.mjs';
 
 export async function readRoutes(ctx, req, res, url, path) {
   const { store, rpcRoute } = ctx;
+
+  if (path === '/api/pair/list') {
+    sendJson(res, 200, { ok: true, items: publicDevices(store) });
+    return true;
+  }
+
+  if (path === '/api/pair/pending') {
+    const entry = readPairingCode(store);
+    const active = Boolean(entry && entry.expiresAt > Date.now());
+    sendJson(res, 200, { ok: true, active, expiresAt: active ? entry.expiresAt : 0 });
+    return true;
+  }
 
   if (path === '/api/stats') {
     sendJson(res, 200, {
@@ -14,6 +27,7 @@ export async function readRoutes(ctx, req, res, url, path) {
       online: ctx.bridgeOnline(),
       uptime: Date.now() - ctx.startedAt,
       logs: ctx.serverLogs.slice(-20),
+      skills: ctx.agent?.skillMetrics?.() ?? null,
     });
     return true;
   }

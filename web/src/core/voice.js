@@ -34,12 +34,15 @@ function sanitizeOptions(input = {}) {
  * 状态变化通过 onState 抛给上层（对话框状态机）。
  */
 export class VoiceIO {
-  constructor({ onState, onPartial, onFinal, onLevel, options = {} }) {
+  #nativeDone = null;
+
+  constructor({ onState, onPartial, onFinal, onLevel, options = {}, tts = null }) {
     this.onState = onState ?? (() => {});
     this.onPartial = onPartial ?? (() => {});
     this.onFinal = onFinal ?? (() => {});
     this.onLevel = onLevel ?? (() => {});
     this.options = sanitizeOptions(options);
+    this.nativeTts = tts;
     this.recognition = null;
     this.speaking = false;
     this.listening = false;
@@ -51,6 +54,8 @@ export class VoiceIO {
     if (window.speechSynthesis) {
       window.speechSynthesis.addEventListener?.('voiceschanged', () => this.#pickVoice());
     }
+    // 原生 TTS 播完 / 失败：由 Android 侧 evaluateJavascript 回调到这里
+    globalThis.__ghostTtsDone = () => this.#finishNative();
   }
 
   /** 运行时调整识别语言、音色与播报节奏（设置面板）。 */
@@ -62,8 +67,14 @@ export class VoiceIO {
     return this.options;
   }
 
-  /** 系统可用的 TTS 音色（按名称去重，供设置面板渲染）。 */
+  /**
+   * 可选音色（按 value 去重，供设置面板渲染）。
+   * 平板上的 WebView 通常没有 SpeechSynthesis 语音，所以原生 TTS 有列表时优先用它；
+   * 原生不可用（浏览器 / 旧 APK）再退回 Web Speech。
+   */
   listVoices() {
+    const native = this.#nativeVoices();
+    if (native.length) return native;
     const voices = window.speechSynthesis?.getVoices?.() ?? [];
     const seen = new Set();
     const out = [];
@@ -76,12 +87,40 @@ export class VoiceIO {
     return out;
   }
 
+  /** 原生系统 TTS 的音色列表：value 是引擎内的音色名，label 由原生拼好可直接显示。 */
+  #nativeVoices() {
+    try {
+      const list = this.nativeTts?.voices?.();
+      if (!Array.isArray(list)) return [];
+      const seen = new Set();
+      const out = [];
+      for (const item of list) {
+        const value = String(item?.value ?? '');
+        if (!value || seen.has(value)) continue;
+        seen.add(value);
+        out.push({ value, label: String(item?.label ?? '') || value });
+      }
+      return out.slice(0, 50);
+    } catch {
+      return [];
+    }
+  }
+
   get asrSupported() {
     return Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
   }
 
   get ttsSupported() {
     return Boolean(window.speechSynthesis);
+  }
+
+  /** 原生系统 TTS 是否可用（Android 外壳）。 */
+  get nativeTtsAvailable() {
+    try {
+      return Boolean(this.nativeTts?.available?.());
+    } catch {
+      return false;
+    }
   }
 
   /**
@@ -164,6 +203,27 @@ export class VoiceIO {
       }, duration);
     });
 
+    // 优先系统 TTS：WebView 里的 SpeechSynthesis 多数没有音色，实际不出声。
+    // 音色名原样交给原生引擎解析；空字符串表示跟随系统默认中文音色。
+    if (this.nativeTtsAvailable) {
+      if (!this.nativeTts.speak(text, this.options.rate, this.options.voiceName)) return simulated();
+      return new Promise((resolve) => {
+        let settled = false;
+        let timer = null;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          if (timer) clearTimeout(timer);
+          this.#nativeDone = null;
+          this.speaking = false;
+          resolve();
+        };
+        this.#nativeDone = finish;
+        // 个别 ROM 不回调 onDone：给一个按字数的上限，保证状态机能恢复
+        timer = window.setTimeout(finish, Math.min(60000, Math.max(2500, text.length * 260)) + 4000);
+      });
+    }
+
     if (!this.ttsSupported) return simulated();
 
     return new Promise((resolve) => {
@@ -206,9 +266,22 @@ export class VoiceIO {
     });
   }
 
+  /** 原生 TTS 的完成回调（成功或失败都走这里）。 */
+  #finishNative() {
+    const finish = this.#nativeDone;
+    this.#nativeDone = null;
+    if (typeof finish === 'function') finish();
+  }
+
   stopSpeaking() {
     this.speaking = false;
     clearTimeout(this.simulateTimer);
+    if (this.#nativeDone) this.#finishNative();
+    try {
+      this.nativeTts?.stop?.();
+    } catch {
+      /* 原生桥不可用时忽略 */
+    }
     if (this.ttsSupported) {
       try {
         window.speechSynthesis.cancel();

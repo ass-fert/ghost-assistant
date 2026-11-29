@@ -77,6 +77,20 @@ function remoteHtml(settings, hasToken, masked) {
       </div>
 
       <button class="btn accent block conn-save" type="button" id="save-conn">保存并重连</button>
+    </section>
+
+    <section class="setting-group">
+      <h3 class="setting-group-title">设备配对</h3>
+      <div class="setting-stack">
+        <span class="setting-label">
+          <span>6 位配对码</span>
+          <small>后台「设备配对」生成，5 分钟内有效、只能用一次</small>
+        </span>
+        <input class="text-input" id="pair-code" inputmode="numeric" maxlength="6"
+          placeholder="000000" autocomplete="one-time-code" spellcheck="false" />
+      </div>
+      <button class="btn block" type="button" id="pair-go">用配对码连接</button>
+      <p class="setting-hint">配对后本机保存一张独立令牌，可在后台单独撤销，不再共用主令牌。</p>
     </section>`;
 }
 
@@ -173,5 +187,28 @@ export function bindConnection(root, { actions, toast, rerender }) {
     actions.reconnect();
     toast(typedToken ? '已保存连接并重连' : '已保存地址并重连');
     rerender?.();
+  });
+
+  root.querySelector('#pair-go')?.addEventListener('click', async () => {
+    const address = String(addressInput?.value ?? '').trim();
+    if (!validAddress(address)) {
+      toast('服务器地址需为 ws:// 或 wss:// 开头', 'warn', 4200);
+      return;
+    }
+    const code = String(root.querySelector('#pair-code')?.value ?? '').trim();
+    if (!/^\d{6}$/.test(code)) {
+      toast('请输入 6 位配对码', 'warn', 4200);
+      return;
+    }
+    const button = root.querySelector('#pair-go');
+    if (button) button.disabled = true;
+    try {
+      // 先落地址：配对动作从 store 里读服务器地址
+      actions.updateSettings({ wsUrl: address });
+      const result = await actions.pair?.(code);
+      if (result) rerender?.();
+    } finally {
+      if (button) button.disabled = false;
+    }
   });
 }

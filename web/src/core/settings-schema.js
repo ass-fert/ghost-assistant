@@ -79,7 +79,7 @@ export const SETTING_SECTIONS = Object.freeze([
     title: '语音',
     scope: 'basic',
     group: 'assistant',
-    hint: '唤醒、识别与合成；音色列表来自系统 TTS。',
+    hint: '唤醒、识别与合成；音色来自设备已装的中文语音包。',
     fields: [
       switchField('voiceWatch', '持续聆听', '原生 VAD 检测到说话后自动识别', false),
       selectField('asrLang', '识别语言', 'SpeechRecognition.lang', 'zh-CN', [
@@ -87,7 +87,10 @@ export const SETTING_SECTIONS = Object.freeze([
         ['en-US', 'English'],
       ]),
       rangeField('micLevelThreshold', '麦克风灵敏度', '超过该电平点亮「正在说话」', 0.09, 0.02, 0.5, 0.01),
-      selectField('ttsVoice', '音色', '系统 TTS 语音；自动时按识别语言选择', '', [], { optionsFrom: 'ttsVoices' }),
+      selectField('ttsVoice', '音色', '设备系统 TTS 音色；自动时用系统默认中文音色', '', [], {
+        optionsFrom: 'ttsVoices',
+        autoLabel: '自动（系统默认中文音色）',
+      }),
       rangeField('ttsRate', '语速', '1.0 为系统默认', 1, 0.6, 1.6, 0.05, '×'),
       rangeField('ttsVolume', '音量', '只影响本机播报', 1, 0, 1, 0.05, '×'),
     ],

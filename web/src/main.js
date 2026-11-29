@@ -19,6 +19,7 @@ import { HomeController } from './core/home.js';
 import { VoiceIO } from './core/voice.js';
 import { Avatar } from './core/avatar.js';
 import { NativeAvatar } from './core/native-avatar.js';
+import { classifyTouch, localReaction } from './core/touch.js';
 import { createUI } from './ui/index.js';
 import { createToast } from './ui/toast.js';
 import { createConfirmDialog } from './ui/dialog.js';
@@ -125,9 +126,13 @@ const avatar = nativeMode
     modelUrl: settings.modelUrl,
     tuning: avatarTuningOf(settings),
     onTap: (pos) => {
-      client?.send({ type: UPLINK.LIVE2D_TAP, pos });
-      avatar.setEmotion('happy');
+      // 先本地反应（同一帧），再把区域带给服务端挑台词。
+      const zone = classifyTouch(pos);
+      const reaction = localReaction(zone);
+      avatar.playMotion(reaction.motion);
+      avatar.setEmotion(reaction.emotion);
       window.setTimeout(() => avatar.setEmotion('neutral'), 1400);
+      client?.send({ type: UPLINK.LIVE2D_TAP, pos, zone });
     },
     onReady: () => {
       boot.classList.add('done');
@@ -142,12 +147,17 @@ if (nativeMode) {
   }, 900);
   document.addEventListener('pointerdown', (event) => {
     if (event.target.closest('.home-panel, .dock, .topbar, .sheet, .console, .plugin-page, .confirm')) return;
-    const x = event.clientX / window.innerWidth;
-    const y = event.clientY / window.innerHeight;
-    avatar.tap(x, y);
-    client?.send({ type: UPLINK.LIVE2D_TAP, pos: { x: Number(x.toFixed(3)), y: Number(y.toFixed(3)) } });
-    avatar.setEmotion('happy');
+    const pos = {
+      x: Number((event.clientX / window.innerWidth).toFixed(3)),
+      y: Number((event.clientY / window.innerHeight).toFixed(3)),
+    };
+    const zone = classifyTouch(pos);
+    const reaction = localReaction(zone);
+    avatar.tap(pos.x, pos.y);
+    avatar.playMotion(reaction.motion);
+    avatar.setEmotion(reaction.emotion);
     window.setTimeout(() => avatar.setEmotion('neutral'), 1400);
+    client?.send({ type: UPLINK.LIVE2D_TAP, pos, zone });
   });
 }
 
@@ -168,6 +178,7 @@ function startAvatar() {
 const micButton = document.getElementById('mic');
 const voice = new VoiceIO({
   options: voiceOptionsOf(settings),
+  tts: platform.tts,
   onState: (state) => store.set({ dialog: state }),
   onPartial: (text) => {
     const input = document.getElementById('ask-input');

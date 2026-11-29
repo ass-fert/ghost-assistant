@@ -18,8 +18,15 @@ import { loadConfig } from './config.mjs';
  * @param {Console} [options.logger]
  * @param {object|null} [options.pythonHost] 平台层（Android + Chaquopy）注入的进程内 AstrBot 宿主；
  *   传了它，AstrBot 就以 inprocess 宿主 + direct 传输运行，不 spawn 子进程
+ * @param {{installation?: Function, vendor?: Function}|null} [options.astrbotPlatform]
+ *   平台自带的 AstrBot 自检：APK 内 Python 依赖随包分发，install / vendor 的判定必须由平台给出
  */
-export async function createApp({ config = loadConfig(), logger = console, pythonHost = null } = {}) {
+export async function createApp({
+  config = loadConfig(),
+  logger = console,
+  pythonHost = null,
+  astrbotPlatform = null,
+} = {}) {
   let store = null;
   let bridge = null;
   let admin = null;
@@ -54,6 +61,8 @@ export async function createApp({ config = loadConfig(), logger = console, pytho
       dataDir: config.dataDir,
       provider: config.llm,
       pythonHost,
+      installationInspector: astrbotPlatform?.installation,
+      vendorInspector: astrbotPlatform?.vendor,
       logger,
     });
 
@@ -74,6 +83,7 @@ export async function createApp({ config = loadConfig(), logger = console, pytho
       store,
       password: config.adminPassword,
       bridge,
+      agent,
       astrbot,
       marketUrl: `http://127.0.0.1:${config.marketPort}`,
     });
