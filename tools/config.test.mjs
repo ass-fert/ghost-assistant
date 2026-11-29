@@ -85,3 +85,39 @@ test('LLM 配置映射与禁用开关', () => {
   });
   assert.equal(loadConfig({ LLM_BASE_URL: 'https://api.example.com', LLM_DISABLED: '1' }).llm, null);
 });
+
+test('AstrBot 默认配置与端口校验', () => {
+  const config = loadConfig({});
+  assert.equal(config.astrbot.enabled, true);
+  assert.equal(config.astrbot.mode, 'local');
+  assert.equal(config.astrbot.port, 6185);
+  assert.equal(config.astrbot.autoStart, true);
+  assert.equal(config.astrbot.dashboardHost, '127.0.0.1');
+  assert.equal(config.astrbot.baseUrl, 'http://127.0.0.1:6185');
+  assert.throws(() => loadConfig({ ASTRBOT_MODE: 'cloud' }), /ASTRBOT_MODE/);
+  assert.throws(() => loadConfig({ ASTRBOT_DASHBOARD_HOST: '10.0.0.1' }), /ASTRBOT_DASHBOARD_HOST/);
+  assert.throws(() => loadConfig({ ASTRBOT_BASE_URL: 'ftp://x' }), /ASTRBOT_BASE_URL/);
+  assert.throws(
+    () => loadConfig({ BRIDGE_PORT: '7000', ADMIN_PORT: '7001', MARKET_PORT: '7002', ASTRBOT_PORT: '7000' }),
+    /不能重复/,
+  );
+});
+
+test('AstrBot 环境变量可覆盖端口、模式与密钥', () => {
+  const config = loadConfig({
+    ASTRBOT_MODE: 'remote',
+    ASTRBOT_PORT: '7003',
+    ASTRBOT_BASE_URL: 'http://192.168.1.8:6185',
+    ASTRBOT_API_KEY: 'abk_env',
+    ASTRBOT_ENABLED: '0',
+    ASTRBOT_AUTO_START: '0',
+    ASTRBOT_AUTO_INSTALL: '1',
+  });
+  assert.equal(config.astrbot.mode, 'remote');
+  assert.equal(config.astrbot.port, 7003);
+  assert.equal(config.astrbot.baseUrl, 'http://192.168.1.8:6185');
+  assert.equal(config.astrbot.apiKey, 'abk_env');
+  assert.equal(config.astrbot.enabled, false);
+  assert.equal(config.astrbot.autoStart, false);
+  assert.equal(config.astrbot.autoInstall, true);
+});

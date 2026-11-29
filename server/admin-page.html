@@ -80,6 +80,7 @@
     <button class="tab active" data-section="dashboard">概览</button>
     <button class="tab" data-section="devices">设备</button>
     <button class="tab" data-section="plugins">插件</button>
+    <button class="tab" data-section="astrbot">AstrBot</button>
     <button class="tab" data-section="alerts">告警</button>
     <button class="tab" data-section="memory">记忆</button>
     <button class="tab" data-section="audit">审计与日志</button>
@@ -152,7 +153,7 @@ document.getElementById('refresh').addEventListener('click', () => refresh());
 
 /* ---------------- 路由 ---------------- */
 const TITLES = {
-  dashboard: '概览', devices: '设备', plugins: '插件', alerts: '告警',
+  dashboard: '概览', devices: '设备', plugins: '插件', astrbot: 'AstrBot', alerts: '告警',
   memory: '长期记忆', audit: '审计与日志', config: '配置', backup: '备份与恢复',
 };
 
@@ -273,6 +274,149 @@ const renderers = {
         show('plugins');
       } catch (e) { alert(e.message); }
     });
+  },
+
+  async astrbot(view) {
+    if (state.astrbotTimer) { clearTimeout(state.astrbotTimer); state.astrbotTimer = null; }
+    const data = await api('/api/astrbot/status');
+    if (!data.available) {
+      view.innerHTML = `<div class="panel"><h2>AstrBot</h2><p class="muted">${esc(data.message ?? '运行时未装配')}</p></div>`;
+      return;
+    }
+    const s = data;
+    const c = s.config ?? {};
+    const inst = s.installation ?? {};
+    const install = s.install ?? {};
+    const labels = {
+      disabled: '已禁用', stopped: '已停止', 'not-installed': '未安装', starting: '启动中',
+      running: '运行中', stopping: '停止中', installing: '安装中', error: '异常',
+    };
+    const tone = s.running ? 'ok' : s.state === 'error' ? 'danger' : s.state === 'not-installed' ? 'warn' : '';
+    const keyHint = c.hasApiKey ? '已配置，留空不修改' : 'abk_...（local 模式自动创建）';
+    const isLocal = c.mode === 'local';
+    const progress = install.status === 'running'
+      ? `<div class="muted" style="margin-bottom:10px">${esc(install.message ?? '安装中…')}（${Number(install.percent ?? 0)}%）</div>`
+      : '';
+    view.innerHTML = `
+      <div class="panel">
+        <h2>AstrBot 内置运行时 <span>${badge(labels[s.state] ?? s.state, tone)}</span></h2>
+        <div class="grid">
+          <div class="stat"><div class="value">${s.running ? '在线' : '离线'}</div><div class="label">运行状态</div></div>
+          <div class="stat"><div class="value">${esc(s.mode === 'remote' ? '远程' : '本地内置')}</div><div class="label">模式</div></div>
+          <div class="stat"><div class="value">${esc(s.vendor?.version || inst.version || '—')}</div><div class="label">内嵌 AstrBot 版本</div></div>
+          <div class="stat"><div class="value">${esc(s.port ?? '—')}</div><div class="label">Dashboard 端口</div></div>
+          <div class="stat"><div class="value">${c.hasApiKey ? '已配置' : '未配置'}</div><div class="label">OpenAPI Key</div></div>
+          <div class="stat"><div class="value">${s.process?.pid ?? '—'}</div><div class="label">进程 PID</div></div>
+        </div>
+        <p class="muted">AstrBot 源码已内嵌在 vendor/astrbot，随主服务一起管理：对话优先交给它，设备/场景控制仍由幽灵本地 Agent 完成。
+          ${isLocal && !inst.installed ? '当前尚未安装依赖，可点击「安装依赖」把 Python 依赖装到数据目录（独立 venv，不影响系统 Python）。' : ''}</p>
+        ${s.vendor?.present === false ? '<p class="error">内嵌源码不完整：缺少 vendor/astrbot/astrbot 或 requirements.txt。</p>' : ''}
+        ${s.lastError ? `<p class="error">${esc(s.lastError)}</p>` : ''}
+      </div>
+
+      <div class="panel">
+        <h2>连接配置</h2>
+        <div class="grid2">
+          <label class="field">运行模式
+            <select id="ab-mode">
+              <option value="local" ${c.mode === 'local' ? 'selected' : ''}>本地内置（托管 Python 进程）</option>
+              <option value="remote" ${c.mode === 'remote' ? 'selected' : ''}>远程 AstrBot（OpenAPI）</option>
+            </select>
+          </label>
+          <label class="field">Dashboard 端口<input id="ab-port" type="number" min="1" max="65535" value="${esc(c.port ?? 6185)}"></label>
+          <label class="field">Dashboard 监听地址
+            <select id="ab-host">
+              <option value="127.0.0.1" ${c.dashboardHost === '127.0.0.1' ? 'selected' : ''}>仅本机 127.0.0.1（推荐）</option>
+              <option value="0.0.0.0" ${c.dashboardHost === '0.0.0.0' ? 'selected' : ''}>局域网 0.0.0.0</option>
+            </select>
+          </label>
+          <label class="field">AstrBot 地址<input id="ab-base" value="${esc(c.baseUrl ?? '')}" placeholder="local 模式按端口自动推导"></label>
+          <label class="field">内嵌版本<input id="ab-version" value="${esc(s.vendor?.version ?? '')}" readonly></label>
+          <label class="field">安装目录<input id="ab-root" value="${esc(c.rootDir ?? '')}"></label>
+          <label class="field">Python 解释器<input id="ab-python" value="${esc(c.pythonPath ?? '')}" placeholder="留空自动探测 3.12+"></label>
+          <label class="field">OpenAPI Key<input id="ab-key" type="password" value="" placeholder="${esc(keyHint)}" autocomplete="new-password"></label>
+          <label class="field">Dashboard 密码<input id="ab-pass" type="password" value="" placeholder="${c.hasDashboardPassword ? '已托管，留空不修改' : '启动时自动生成'}" autocomplete="new-password"></label>
+          <div class="field">修改面板密码
+            <div class="row">
+              <button class="btn" id="ab-password" type="button">重置并同步</button>
+              <span class="muted">需要 AstrBot 正在运行</span>
+            </div>
+          </div>
+          <label class="field">对话用户名<input id="ab-user" value="${esc(c.username ?? 'ghost')}"></label>
+          <label class="field">会话 ID<input id="ab-session" value="${esc(c.sessionId ?? 'ghost-main')}"></label>
+          <label class="field">pip 镜像<input id="ab-mirror" value="${esc(c.installMirror ?? '')}" placeholder="https://pypi.tuna.tsinghua.edu.cn/simple"></label>
+        </div>
+        <div class="row" style="margin-top:12px">
+          <label class="row"><input type="checkbox" id="ab-enabled" ${c.enabled ? 'checked' : ''}> 启用</label>
+          <label class="row"><input type="checkbox" id="ab-autostart" ${c.autoStart ? 'checked' : ''}> 随软件启动</label>
+          <label class="row"><input type="checkbox" id="ab-autoinstall" ${c.autoInstall ? 'checked' : ''}> 未安装时自动安装</label>
+        </div>
+        <div class="row" style="margin-top:12px">
+          <button class="btn primary" id="ab-save">保存配置</button>
+          <button class="btn" id="ab-start">启动</button>
+          <button class="btn" id="ab-stop">停止</button>
+          <button class="btn" id="ab-restart">重启</button>
+          ${isLocal && s.vendor?.present !== false ? '<button class="btn" id="ab-install">安装依赖</button>' : ''}
+          <button class="btn" id="ab-test">测试连接</button>
+          <a class="btn" href="${esc(s.dashboardUrl ?? '#')}" target="_blank" rel="noopener">打开 AstrBot 面板</a>
+        </div>
+        <p class="muted" style="margin:10px 0 0">修改端口/目录/模式会触发重建与重启；密钥字段留空表示保持原值。
+          远程模式只需填写地址与 API Key；本地模式由本进程生成并保存 Dashboard 密码与 Key。</p>
+      </div>
+
+      <div class="panel">
+        <h2>安装与运行日志 <span class="muted">${esc(install.status ?? 'idle')}</span></h2>
+        ${progress}
+        <pre>${esc((s.logs ?? []).map((l) => `${when(l.ts)} ${l.level ?? 'info'} ${l.message ?? ''}`).join('\n') || '暂无日志')}</pre>
+      </div>`;
+
+    const readForm = () => ({
+      mode: document.getElementById('ab-mode').value,
+      port: Number(document.getElementById('ab-port').value),
+      dashboardHost: document.getElementById('ab-host').value,
+      baseUrl: document.getElementById('ab-base').value.trim(),
+      rootDir: document.getElementById('ab-root').value.trim(),
+      pythonPath: document.getElementById('ab-python').value.trim(),
+      apiKey: document.getElementById('ab-key').value,
+      dashboardPassword: document.getElementById('ab-pass').value,
+      username: document.getElementById('ab-user').value.trim(),
+      sessionId: document.getElementById('ab-session').value.trim(),
+      installMirror: document.getElementById('ab-mirror').value.trim(),
+      enabled: document.getElementById('ab-enabled').checked,
+      autoStart: document.getElementById('ab-autostart').checked,
+      autoInstall: document.getElementById('ab-autoinstall').checked,
+    });
+
+    document.getElementById('ab-save').addEventListener('click', async () => {
+      try { await post('/api/astrbot/config', { config: readForm() }); alert('已保存'); show('astrbot'); }
+      catch (e) { alert(e.message); }
+    });
+    const act = (id, path, okText) => {
+      document.getElementById(id).addEventListener('click', async () => {
+        const button = document.getElementById(id);
+        button.disabled = true;
+        try { const result = await post(path, {}); alert(result.message ?? okText); show('astrbot'); }
+        catch (e) { alert(e.message); button.disabled = false; }
+      });
+    };
+    act('ab-start', '/api/astrbot/start', '已启动');
+    act('ab-stop', '/api/astrbot/stop', '已停止');
+    act('ab-restart', '/api/astrbot/restart', '已重启');
+    if (isLocal && s.vendor?.present !== false) act('ab-install', '/api/astrbot/install', '依赖安装已开始，请查看日志');
+    act('ab-test', '/api/astrbot/test', '测试完成');
+    document.getElementById('ab-password').addEventListener('click', async () => {
+      const password = prompt('输入新的 AstrBot Dashboard 密码（至少 8 位）');
+      if (!password) return;
+      try { await post('/api/astrbot/password', { password }); alert('密码已更新，可用新密码登录 AstrBot 面板'); }
+      catch (e) { alert(e.message); }
+    });
+
+    if (install.status === 'running' || s.state === 'installing' || s.state === 'starting') {
+      state.astrbotTimer = setTimeout(() => {
+        state.astrbotTimer = null;
+        if (state.section === 'astrbot') show('astrbot');
+      }, 2500);
+    }
   },
 
   async alerts(view) {

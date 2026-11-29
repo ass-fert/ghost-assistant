@@ -3,6 +3,7 @@
  * 不直接持有任何单例，依赖由 main.js 注入。
  */
 import { DOWNLINK, EMOTION, UPLINK } from '../core/protocol.js';
+import { shouldAutoSpeak } from './runtime-presets.js';
 
 const GREETING_INTERVAL_MS = 10 * 60 * 1000;
 
@@ -15,6 +16,7 @@ export function createDownlinkHandler({
   speech,
   chat,
   toast,
+  logs = null,
   onAdminRequest = () => {},
 }) {
   return function handle(message) {
@@ -31,7 +33,7 @@ export function createDownlinkHandler({
         if (emotion === 'happy') avatar.playMotion('nod');
         else if (emotion === 'worried') avatar.playMotion('tilt');
         else if (emotion === 'alert') avatar.playMotion('surprise');
-        speech.push(message.text, emotion, store.get().settings.autoSpeak);
+        speech.push(message.text, emotion, shouldAutoSpeak(store.get().settings));
         break;
       }
 
@@ -60,15 +62,18 @@ export function createDownlinkHandler({
       case DOWNLINK.TOOL_CALL:
         plugins.callTool(message.name, message.args ?? {})
           .then((result) => client.send({ type: UPLINK.TOOL_RESULT, toolCallId: message.toolCallId, result }))
-          .catch((error) => client.send({
-            type: UPLINK.TOOL_RESULT,
-            toolCallId: message.toolCallId,
-            error: error.message,
-          }));
+          .catch((error) => {
+            logs?.error('plugin', '工具调用失败', { tool: message.name, error: error.message });
+            client.send({
+              type: UPLINK.TOOL_RESULT,
+              toolCallId: message.toolCallId,
+              error: error.message,
+            });
+          });
         break;
 
       default:
-        console.info('[ws] unknown message', message.type);
+        logs?.warn('ws', '未知下行消息', { type: message.type });
     }
   };
 }

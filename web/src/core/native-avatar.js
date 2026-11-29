@@ -44,6 +44,15 @@ export class NativeAvatar {
     this.maintenance = Boolean(flag);
   }
 
+  /**
+   * 原生渲染的幅度/嘴型由 Cubism 侧控制，这里只记录参数，
+   * 保持与 Web 版 Avatar 相同的方法签名，组合根无需分支。
+   */
+  configure(tuning = {}) {
+    this.tuning = { ...(this.tuning ?? {}), ...(tuning ?? {}) };
+    return this.tuning;
+  }
+
   playMotion(motionId) {
     for (const timer of this.timers) clearTimeout(timer);
     this.timers = [];

@@ -32,6 +32,18 @@ function parseDir(raw, fallback) {
   return resolve(ROOT, value || fallback);
 }
 
+/**
+ * 监听地址。
+ * 桌面条用 0.0.0.0 让平板从局域网接入；Android 内置服务必须收成 127.0.0.1（同机回环，不暴露给局域网）。
+ */
+function parseHost(raw) {
+  const value = String(raw ?? '0.0.0.0').trim() || '0.0.0.0';
+  if (!['127.0.0.1', 'localhost', '0.0.0.0', '::1'].includes(value)) {
+    throw new Error(`BIND_HOST 只能是 127.0.0.1 / localhost / ::1 / 0.0.0.0，当前值：${value}`);
+  }
+  return value;
+}
+
 function parseMode(env) {
   const raw = String(env.GHOST_ENV ?? env.NODE_ENV ?? 'development').trim().toLowerCase();
   if (!['development', 'test', 'production'].includes(raw)) {
@@ -52,8 +64,9 @@ export function loadConfig(env = process.env) {
   const bridgePort = parsePort(env.BRIDGE_PORT ?? env.PORT, 8899, 'BRIDGE_PORT');
   const adminPort = parsePort(env.ADMIN_PORT, 8090, 'ADMIN_PORT');
   const marketPort = parsePort(env.MARKET_PORT, 8091, 'MARKET_PORT');
-  if (new Set([bridgePort, adminPort, marketPort]).size !== 3) {
-    throw new Error('BRIDGE_PORT / ADMIN_PORT / MARKET_PORT 不能重复');
+  const astrbotPort = parsePort(env.ASTRBOT_PORT, 6185, 'ASTRBOT_PORT');
+  if (new Set([bridgePort, adminPort, marketPort, astrbotPort]).size !== 4) {
+    throw new Error('BRIDGE_PORT / ADMIN_PORT / MARKET_PORT / ASTRBOT_PORT 不能重复');
   }
 
   const bridgeToken = String(env.TOKEN ?? (production ? '' : 'ghost-demo')).trim();
@@ -82,6 +95,45 @@ export function loadConfig(env = process.env) {
           model: String(env.LLM_MODEL ?? 'gpt-4o-mini').trim() || 'gpt-4o-mini',
         };
 
+  const astrbotMode = String(env.ASTRBOT_MODE ?? 'local').trim().toLowerCase();
+  if (!['local', 'remote'].includes(astrbotMode)) {
+    throw new Error(`ASTRBOT_MODE 只能是 local / remote，当前值：${astrbotMode}`);
+  }
+  const astrbotBaseUrl = String(env.ASTRBOT_BASE_URL ?? '').trim();
+  if (astrbotBaseUrl) {
+    let parsed;
+    try {
+      parsed = new URL(astrbotBaseUrl);
+    } catch {
+      throw new Error(`ASTRBOT_BASE_URL 不是合法 URL：${astrbotBaseUrl}`);
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error('ASTRBOT_BASE_URL 只支持 http/https');
+    }
+  }
+  const astrbotDashboardHost = String(env.ASTRBOT_DASHBOARD_HOST ?? '127.0.0.1').trim() || '127.0.0.1';
+  if (!['127.0.0.1', 'localhost', '0.0.0.0', '::1'].includes(astrbotDashboardHost)) {
+    throw new Error('ASTRBOT_DASHBOARD_HOST 只能是 127.0.0.1 / localhost / ::1 / 0.0.0.0');
+  }
+  const astrbot = Object.freeze({
+    enabled: String(env.ASTRBOT_ENABLED ?? '1') !== '0',
+    mode: astrbotMode,
+    autoStart: String(env.ASTRBOT_AUTO_START ?? '1') !== '0',
+    autoInstall: String(env.ASTRBOT_AUTO_INSTALL ?? '0') === '1',
+    rootDir: parseDir(env.ASTRBOT_HOME, 'server/data/astrbot'),
+    pythonPath: String(env.ASTRBOT_PYTHON ?? '').trim(),
+    port: astrbotPort,
+    dashboardHost: astrbotDashboardHost,
+    baseUrl: astrbotBaseUrl || `http://127.0.0.1:${astrbotPort}`,
+    apiKey: String(env.ASTRBOT_API_KEY ?? '').trim(),
+    dashboardPassword: String(env.ASTRBOT_DASHBOARD_PASSWORD ?? ''),
+    username: String(env.ASTRBOT_USERNAME ?? 'ghost').trim() || 'ghost',
+    sessionId: String(env.ASTRBOT_SESSION ?? 'ghost-main').trim() || 'ghost-main',
+    requestTimeoutMs: 20000,
+    chatTimeoutMs: 120000,
+    installMirror: String(env.ASTRBOT_PIP_INDEX ?? '').trim(),
+  });
+
   return Object.freeze({
     mode,
     production,
@@ -89,11 +141,13 @@ export function loadConfig(env = process.env) {
     bridgePort,
     adminPort,
     marketPort,
+    bindHost: parseHost(env.BIND_HOST),
     bridgeToken,
     adminPassword,
     dataDir: parseDir(env.GHOST_DATA_DIR, 'server/data'),
     marketDir: parseDir(env.GHOST_MARKET_DIR, 'market'),
     llm,
+    astrbot,
     warnings: Object.freeze(warnings),
   });
 }

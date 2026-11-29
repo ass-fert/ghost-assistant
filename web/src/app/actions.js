@@ -2,9 +2,11 @@
  * 用户动作层：把「点发送 / 按麦克风 / 改设置 / 切模型 / 导入模型 / 重连」
  * 从 main.js 的装配代码里独立出来，依赖全部通过参数注入。
  */
-import { DEFAULT_MODEL_ID, importedModels, listModels, modelOf, registerModel } from '../core/models.js';
+import { listModels, modelOf, registerModel } from '../core/models.js';
 import { importModelZip } from '../core/model-import.js';
 import { DIALOG, UPLINK } from '../core/protocol.js';
+import { SETTINGS_VERSION, normalizeSettings } from '../core/settings-schema.js';
+import { subtitleClass } from './runtime-presets.js';
 import { persistImportedModels, persistSettings } from './settings.js';
 
 export function createActions({
@@ -15,22 +17,34 @@ export function createActions({
   toast,
   platform,
   chat,
+  db = null,
   voiceWatch,
   onModelChanged = () => {},
+  onSettingsApplied = () => {},
 }) {
-  /** 设置变化后统一应用：字幕、维护模式的 body class 与形象状态。 */
+  /**
+   * 设置变化后统一应用：字幕/维护模式的 body class、形象状态，
+   * 以及注入的运行时接线（重连参数、采样周期、沙盒超时等）。
+   */
   function applySettings() {
     const { settings } = store.get();
     document.body.classList.toggle('no-subtitles', !settings.subtitles);
     document.body.classList.toggle('maintenance', settings.maintenance);
+    // 字幕字号只由 body class 驱动，避免每个组件各算一遍
+    document.body.classList.remove('subtitle-small', 'subtitle-large');
+    const sizeClass = subtitleClass(settings.subtitleSize);
+    if (sizeClass) document.body.classList.add(sizeClass);
     avatar.setMaintenance(settings.maintenance);
+    onSettingsApplied(settings);
   }
 
   function updateSettings(patch) {
-    const next = { ...store.get().settings, ...patch };
+    // 归一化在 persistSettings 与这里各做一次：UI 传入的原始值不会漏出范围
+    const next = normalizeSettings({ ...store.get().settings, ...patch });
     store.set({ settings: next });
     persistSettings(next);
     applySettings();
+    return next;
   }
 
   function submitText(text) {
@@ -130,6 +144,56 @@ export function createActions({
     client.reconnectNow();
   }
 
+  /* ---------------- 开发者选项的维护动作 ---------------- */
+
+  /** 把所有可调参数恢复默认，保留连接地址/令牌与当前形象。 */
+  function resetTunables() {
+    const current = store.get().settings;
+    const next = updateSettings(normalizeSettings({
+      wsUrl: current.wsUrl,
+      wsToken: current.wsToken,
+      modelId: current.modelId,
+      modelUrl: current.modelUrl,
+    }));
+    toast('已恢复默认参数');
+    return next;
+  }
+
+  /** 导出当前设置为 JSON（附带连接状态），方便贴到 issue 或做备份。 */
+  function exportSettings() {
+    const payload = {
+      app: 'ghost-assistant',
+      settingsVersion: SETTINGS_VERSION,
+      exportedAt: new Date().toISOString(),
+      connection: store.get().connection,
+      settings: store.get().settings,
+    };
+    try {
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `ghost-settings-${Date.now()}.json`;
+      anchor.click();
+      URL.revokeObjectURL(url);
+      toast('设置已导出');
+    } catch (error) {
+      toast(`导出失败：${error.message}`, 'warn', 5000);
+    }
+  }
+
+  /** 清空本机 IndexedDB（设备/历史/对话/规则），随后重新加载。 */
+  async function clearLocalData() {
+    if (!db?.clearAll) {
+      toast('当前环境不支持清空本地数据', 'warn');
+      return false;
+    }
+    await db.clearAll();
+    toast('本地数据已清空，正在重新加载…', 'info', 2400);
+    setTimeout(() => window.location.reload(), 700);
+    return true;
+  }
+
   return {
     submitText,
     toggleMic,
@@ -139,5 +203,8 @@ export function createActions({
     importModel,
     reconnect,
     applySettings,
+    resetTunables,
+    exportSettings,
+    clearLocalData,
   };
 }

@@ -5,7 +5,7 @@ import { ROOMS } from '../../core/home.js';
 import { h, fmtTime } from '../../shared/dom.js';
 import { BUCKET_MS, RANGE_MS } from '../../shared/time.js';
 
-function lineChart(points, { width = 640, height = 150 } = {}) {
+function lineChart(points, { height = 150 } = {}) {
   if (!points.length) return h('div', { class: 'empty', text: '暂无数据，运行一段时间后会自动积累' });
   const values = points.map((p) => Number(p.value)).filter(Number.isFinite);
   if (!values.length) return h('div', { class: 'empty', text: '暂无数值数据' });

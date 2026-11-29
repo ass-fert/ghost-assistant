@@ -1,6 +1,6 @@
 {
   "name": "ghost-assistant",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
   "description": "幽灵 · AI 管家：平板端 AI 助手（Web UI + Android 原生渲染 + Node 服务端）",
@@ -12,15 +12,19 @@
     "start": "node server/start.mjs",
     "web": "node server/serve.mjs web",
     "boundary": "node tools/boundary.mjs",
-    "test": "npm run boundary && npm run test:unit && npm run test:integration",
-    "test:unit": "node --test tools/unit.test.mjs tools/security.test.mjs tools/config.test.mjs",
+    "elf-align": "node tools/elf-align.mjs",
+    "lint": "eslint web/src server tools",
+    "test": "npm run boundary && npm run lint && npm run test:unit && npm run test:integration",
+    "test:unit": "node --test \"tools/*.test.mjs\"",
     "test:integration": "node server/selftest.mjs",
+    "smoke": "node tools/smoke.mjs",
     "verify": "npm test"
   },
   "dependencies": {
     "ws": "^8.23.0"
   },
   "devDependencies": {
-    "es-module-lexer": "^1.7.0"
+    "es-module-lexer": "^1.7.0",
+    "eslint": "^10.16.0"
   }
 }

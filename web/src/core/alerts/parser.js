@@ -12,8 +12,6 @@
  */
 
 const SEVERITIES = ['info', 'warn', 'critical'];
-const HOUR_SECONDS = 3600;
-
 /** 字段中文名，用于告警文案。 */
 export const FIELD_LABELS = {
   state: '状态',
@@ -291,7 +289,7 @@ function compareValues(left, op, right) {
   return false;
 }
 
-function readField(device, field) {
+export function readField(device, field) {
   if (!device || typeof device !== 'object') return undefined;
   if (field in device) return device[field];
   if (device.extra && typeof device.extra === 'object' && field in device.extra) return device.extra[field];

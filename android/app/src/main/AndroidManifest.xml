@@ -76,6 +76,11 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <!-- 真机验收钩子：仅 debuggable 构建执行，见 AstrBotCheckReceiver 注释。 -->
+        <receiver
+            android:name=".AstrBotCheckReceiver"
+            android:exported="true" />
+
         <receiver
             android:name=".GhostDeviceAdmin"
             android:exported="true"

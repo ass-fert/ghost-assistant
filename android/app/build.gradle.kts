@@ -1,4 +1,4 @@
-﻿import org.gradle.api.tasks.Sync
+import org.gradle.api.tasks.Sync
 
 plugins {
     id("com.android.application")
@@ -12,8 +12,8 @@ android {
         applicationId = "com.ghost.assistant"
         minSdk = 30
         targetSdk = 36
-        versionCode = 6
-        versionName = "0.3.3"
+        versionCode = 7
+        versionName = "0.5.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
@@ -88,6 +88,149 @@ val syncWebAssets = tasks.register<Sync>("syncWebAssets") {
 
 tasks.named("preBuild") {
     dependsOn(syncWebAssets)
+}
+
+/**
+ * GHOST-ASTRBOT-OPTIONAL（默认关闭）：只有 `-PghostAstrBot=on` 时才把 Python 运行时
+ * 与内嵌 AstrBot 打进 APK。默认构建不需要 Python 3.12，也不应用 Chaquopy。
+ * 说明与真机验证清单见 docs/ASTRBOT-INPROCESS.md。
+ */
+val astrBotEnabled = providers.gradleProperty("ghostAstrBot").orNull == "on"
+// 冒烟构建：只装手打的 Android 原生轮子（ghost_probe），用于验证 Rust → 真机导入链路，
+// 不尝试装 AstrBot 的完整依赖。用法：-PghostAstrBot=on -PghostProbe=on
+val astrBotProbeOnly = providers.gradleProperty("ghostProbe").orNull == "on"
+if (astrBotEnabled) {
+    apply(plugin = "com.chaquo.python")
+    android.sourceSets.getByName("main").java.srcDir("src/astrbot/java")
+    configure<com.chaquo.python.ChaquopyExtension> {
+        defaultConfig {
+            // AstrBot 4.29 的依赖在 3.12 上有最完整的 Chaquopy 轮子；Chaquopy 17 也支持 3.12。
+            // buildPython 的参数是「一条命令 + 它的参数」，不是候选列表；
+            // 构建机上的 3.12 用 GHOST_PYTHON 指定。
+            version = "3.12"
+            buildPython(
+                providers.environmentVariable("GHOST_PYTHON").orNull
+                    ?: "C:/Users/a3614/AppData/Local/Python/python312/python.exe",
+            )
+            pip {
+                // 手打的 Android 原生轮子（pydantic-core / rpds-py / watchfiles / jieba）
+                // 都放在 wheels/，两个分支共用。
+                options("--find-links", "./wheels")
+                if (astrBotProbeOnly) {
+                    // 冒烟构建：只装冒烟模块 + pydantic（core 由 wheels/ 提供）。
+                    install("ghost-probe")
+                    install("pydantic==2.12.5")
+                } else {
+                // 只跑对话链路的依赖；知识库在 ghost_astrbot/config.py 里被显式关闭。
+                // 这份清单是按「astrbot.core 的 import 闭包」实测出来的（见 docs），
+                // 不含 faiss-cpu / 各聊天平台 SDK 等真机上拿不到轮子的项。
+                listOf(
+                    "pyyaml",
+                    "pydantic==2.12.5",
+                    "pydantic-settings==2.5.2",
+                    "aiohttp",
+                    "aiofiles",
+                    "aiohappyeyeballs",
+                    "aiosignal",
+                    "frozenlist",
+                    "multidict",
+                    "yarl",
+                    "propcache",
+                    "async-timeout",
+                    "httpx",
+                    "httpcore",
+                    "h11",
+                    "h2",
+                    "hpack",
+                    "hyperframe",
+                    "anyio",
+                    "sniffio",
+                    "idna",
+                    "certifi",
+                    "openai==1.78.0",
+                    "anthropic==0.51.0",
+                    "jiter==0.19.0",
+                    "google-genai",
+                    "deprecated",
+                    "wrapt",
+                    "python-dotenv",
+                    "pyjwt",
+                    "cryptography",
+                    "cffi",
+                    "pycparser",
+                    "aiosqlite",
+                    "sqlalchemy",
+                    "sqlmodel",
+                    "greenlet",
+                    "loguru",
+                    "apscheduler",
+                    "watchfiles==1.3.0",
+                    "fastapi",
+                    "starlette",
+                    "uvicorn",
+                    "sse-starlette",
+                    "hypercorn",
+                    "priority",
+                    "wsproto",
+                    "websockets",
+                    "jinja2",
+                    "markupsafe",
+                    "python-multipart",
+                    "jsonschema",
+                    "rpds-py==2026.9.1",
+                    "rich",
+                    "pygments",
+                    "mcp",
+                    "tenacity",
+                    "pypdf",
+                    "pyotp",
+                    "jieba",
+                    "pycryptodome",
+                    "pydub",
+                    "python-socks",
+                    "pysocks",
+                    // AstrBot 的 agent runner / 平台 SDK 在启动时被 eagerly import：
+                    // 缺任何一个都会让 core 初始化失败（见 docs 的排错记录）。
+                    "dashscope",
+                    "websocket-client",
+                    "lark-oapi",
+                    "dingtalk-stream",
+                    "qrcode",
+                    "rank-bm25",
+                    "slack-sdk",
+                    "wechatpy",
+                    "qq-botpy",
+                    "py-cord",
+                    "python-telegram-bot",
+                    "xinference-client",
+                    "aiodocker",
+                    "shipyard-python-sdk",
+                    "shipyard-neo-sdk",
+                    "telegramify-markdown",
+                    "openpyxl",
+                    "python-docx",
+                    "xlrd",
+                    "docstring-parser",
+                    "opentelemetry-api",
+                    "opentelemetry-sdk",
+                    "packaging",
+                    "typing-extensions",
+                    "typing-inspection",
+                    "annotated-types",
+                    "psutil",
+                    "filelock",
+                    "tzlocal",
+                    "tzdata",
+                    "pillow",
+                ).forEach { install(it) }
+                }
+            }
+        }
+        // src/main/python 是 ghost_astrbot 包；这里再挂上内嵌 AstrBot 源码目录。
+        sourceSets.matching { it.name == "main" }.configureEach {
+            srcDir("../../vendor/astrbot")
+        }
+    }
 }
 
 

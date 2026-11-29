@@ -1,9 +1,5 @@
 export const SVG_NS = 'http://www.w3.org/2000/svg';
 export const DEFAULT_COLOR = '#7a5af8';
-/** update() 最小间隔：100ms，即最多 10 次/秒。 */
-export const UPDATE_INTERVAL_MS = 100;
-/** history:// 查询结果缓存时长，避免图表每次 update 都打一次查询。 */
-export const HISTORY_TTL_MS = 15000;
 
 export const HISTORY_AGG_LABELS = { raw: '原始', avg: '平均', max: '最大', min: '最小' };
 

@@ -1,14 +1,16 @@
-# 幽灵 · AI 管家（产品化开发线 v0.4 · Android 0.3.3）
+# 幽灵 · AI 管家（产品化开发线 v0.5 · Android 0.5.0）
 
 依据《Live2D AI 管家平板端 · 模块化开发步骤指南》与《API 规范》实现。
 v0.4 进入产品化改造，重点不在加功能，而在把「能演示」变成「能交付」：
 
 - **模块边界可执行**：分层矩阵、公共入口、循环依赖由 `npm run boundary` 检查，CI 必跑；
+- **AstrBot 源码内嵌**：`vendor/astrbot/` 直接携带 AstrBot 4.29.4 源码，随服务启停，
+  后台可安装依赖/配置/看日志，未就绪或未配置模型时自动回退本地 Agent；
 - **服务端有组合根**：`config.mjs` 收口环境变量，`app.mjs` 负责创建/回滚/关闭资源，领域模块不再各自建 store；
 - **安全默认值收口**：生产模式拒绝演示 TOKEN/密码；插件验签失败硬拒绝；已签名插件必须覆盖包内全部文件；
 - **工程基线**：根 `package.json` + 锁文件 + GitHub Actions，单元/安全/集成测试一条命令跑完。
 
-Android 端沿用 v0.3.3 的 **Cubism Native SDK（C++ / OpenGL ES）** 渲染：TextureView 渲染角色，WebView 透明叠加 UI，嘴型/情绪/点击通过 JNI 桥接。
+Android 端沿用 0.3.x 起的 **Cubism Native SDK（C++ / OpenGL ES）** 渲染：TextureView 渲染角色，WebView 透明叠加 UI，嘴型/情绪/点击通过 JNI 桥接。
 
 > 模块规则见 [docs/MODULES.md](docs/MODULES.md)；分层说明见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)；
 > 信任边界与部署缺口见 [docs/SECURITY.md](docs/SECURITY.md)。
@@ -71,15 +73,15 @@ $env:GHOST_ENV="production"; $env:TOKEN="<随机 48 位>"; $env:ADMIN_PASSWORD="
 - 插件市场：`http://localhost:8091/market/list`。
 - 健康检查：`http://localhost:8090/health`。
 
-平板与电脑同一局域网时，在「设置 → 连接」把 WebSocket 改成
-`ws://<电脑IP>:8899/ws?token=<启动时打印的 TOKEN>`。
+平板与电脑同一局域网时，在「设置 → 连接」把**服务器地址**填成
+`ws://<电脑IP>:8899/ws`，把**访问令牌**填成启动时打印的 TOKEN（两者分开保存，界面只显示令牌尾号）。
 
 ### Android 安装包
 
 ```bash
 # 构建产物路径（仓库不再跟踪二进制，需先执行 assembleRelease）
-dist/ghost-assistant-0.3.3-release.apk    # 约 14.8 MB，含 Cubism Native 与缘模型
-adb install -r dist/ghost-assistant-0.3.3-release.apk
+dist/ghost-assistant-0.5.0-release.apk    # 约 14.9 MB，含 Cubism Native 与缘模型
+adb install -r dist/ghost-assistant-0.5.0-release.apk
 ```
 
 模拟器联调（已验证）：
@@ -90,13 +92,13 @@ adb shell wm density 160
 adb shell settings put system accelerometer_rotation 0
 adb shell settings put system user_rotation 1
 adb reverse tcp:8899 tcp:8899
-adb install -r dist/ghost-assistant-0.3.3-release.apk
+adb install -r dist/ghost-assistant-0.5.0-release.apk
 adb shell am start -n com.ghost.assistant/.MainActivity
 ```
 
-首次进入后在设置里把地址改成 `ws://127.0.0.1:8899/ws?token=<启动时打印的 TOKEN>`（走 adb reverse），真机填电脑局域网地址。
+首次进入后在「设置 → 连接」把地址改成 `ws://127.0.0.1:8899/ws`（走 adb reverse），令牌填启动时打印的 TOKEN；真机填电脑局域网地址。
 
-重新构建 APK（需 JDK 17+、SDK 36、NDK 27.2.12479018、CMake 3.22.1）：
+重新构建 APK（需 JDK 17–24、SDK 36、NDK 27.2.12479018、CMake 3.22.1）：
 
 ```bash
 cd android
@@ -104,14 +106,103 @@ cd android
 ./gradlew assembleRelease   # 已签名发布包（keystore/ghost-release.jks）
 ```
 
+Gradle 8.14 不支持过新的 JDK；若 `java -version` 是 25/26，先指定 21：
+
+```powershell
+$env:JAVA_HOME="C:\Program Files\Java\jdk-21.0.12.1"
+$env:Path="$env:JAVA_HOME\bin;$env:Path"
+.\gradlew.bat assembleRelease
+```
+
+本次构建产物：`dist/ghost-assistant-0.5.0-release.apk`（versionCode 7 / versionName 0.5.0，
+约 14.9 MB，arm64-v8a + x86_64）。WebView 资源在 `preBuild` 阶段由 `syncWebAssets`
+从根目录 `web/` 同步，改完前端直接重新打包即可。
+
 发布签名使用仓库内演示 keystore（口令 `ghost-release-demo`，别名 `ghost`），
 正式发布请替换为自己的密钥并把口令放到环境变量/CI secret，不要沿用演示密钥。
+
+### 内嵌 AstrBot
+
+服务端把 AstrBot 源码内嵌在 `vendor/astrbot/`，并作为**可托管的子运行时**与主服务一起启停：
+默认监听 `127.0.0.1:6185` 的 Dashboard/OpenAPI，由后台页面统一配置，不需要单独部署一套。
+
+```text
+npm start
+  ├─ vendor/astrbot/           AstrBot 4.29.4 源码（第三方，内嵌，AGPL，Python）
+  │    ├─ astrbot/              Python 包 + Dashboard 静态资源
+  │    ├─ requirements.txt      从 wheel Requires-Dist 生成
+  │    └─ VERSION / LICENSE / SOURCE.json
+  └─ server/astrbot/           内置运行时（模块公共入口 index.mjs）
+       ├─ settings.mjs         配置白名单/校验/脱敏
+       ├─ vendor.mjs           内嵌源码路径与完整性检查
+       ├─ astrbot-config.mjs   读写 AstrBot cmd_config.json（BOM、provider、监听地址）
+       ├─ installer.mjs        venv + 安装内嵌源码依赖 + astrbot init
+       ├─ supervisor.mjs       进程启动、就绪探测、日志、崩溃重启、优雅停止
+       ├─ client.mjs           Dashboard 登录、OpenAPI Key、SSE 对话
+       └─ runtime.mjs          配置持久化、安装/启停、Key 托管、对话门面
+```
+
+AstrBot 源码已经随仓库内嵌在 `vendor/astrbot/`，运行和初始化都通过
+`PYTHONPATH=vendor/astrbot` 从仓库加载，不会 pip 安装 `astrbot` 包。
+
+首次使用（二选一）：
+
+1. **后台安装依赖**：`http://<主机>:8090/admin` → **AstrBot** → 「安装依赖」，进度与日志实时显示；
+2. **启动时自动安装**：`ASTRBOT_AUTO_INSTALL=1 npm start`。
+
+安装要求本机有 **Python 3.12+**（可用 `ASTRBOT_PYTHON` 指定解释器）；AstrBot 源码已内嵌，
+只有其 Python 依赖需要装到 `server/data/astrbot/venv`，不会污染系统 Python。安装完成后会自动
+`astrbot init`、生成强随机 Dashboard 密码、登录并创建 OpenAPI Key，然后启动 AstrBot。
+如果主服务已配置 `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL`，启动前会同步成 AstrBot 的
+`ghost-openai` provider，开箱即可对话；否则在 AstrBot 面板里自行配置模型。
+Dashboard 密码由服务端自动生成并托管，需要登录面板时点「重置密码」设置一个自己记得的强密码即可。
+
+后台可配置：运行模式（本地内置 / 远程）、端口、监听地址、安装目录、Python 路径、用户名、
+会话 ID、pip 镜像、是否随软件启动、是否自动安装，并可启动/停止/重启/测试连接/打开面板。
+Dashboard 默认只监听 `127.0.0.1`；需要从其它设备打开时改成 `0.0.0.0` 并确保局域网可信。
+密钥字段在接口里脱敏为 `******`，留空表示保持原值。
+
+运行时按「宿主 × 传输」两个维度拆分（`server/astrbot/host/`、`server/astrbot/transport/`）：
+
+| 宿主 | 传输 | 适用 |
+| --- | --- | --- |
+| `process`（默认） | `http`（OpenAPI/SSE） | 桌面 / 小主机，Python 装在本机 venv |
+| `inprocess`（Android + Chaquopy） | `direct`（进程内调用） | 平板一体化，无端口、无 API Key |
+
+传入 `pythonHost`（平台层注入）即自动切到 `inprocess` + `direct`；没传就是 `process`。
+搭建方式、契约与真机验证清单见 [docs/ASTRBOT-INPROCESS.md](docs/ASTRBOT-INPROCESS.md)。
+
+后台接口（都需要管理员登录与 CSRF）：
+
+```
+GET  /api/astrbot/status      运行状态、安装信息、脱敏配置、日志
+POST /api/astrbot/config      保存配置（热切换/重启）
+POST /api/astrbot/start|stop|restart
+POST /api/astrbot/install     后台安装内嵌源码的 Python 依赖（异步，轮询 status 看进度）
+POST /api/astrbot/test        连通性与 API Key 校验
+POST /api/astrbot/password    重置 AstrBot Dashboard 密码
+```
+
+对话路由规则：
+
+- 「打开客厅灯」「晚安」「客厅温度」等**设备/场景/传感器**意图仍由幽灵本地 Agent 执行，
+  保证风险确认与设备权限不旁路；
+- 其余开放对话优先交给 AstrBot；AstrBot 未就绪、未配置模型或调用失败时自动回退本地 LLM/规则，
+  不阻断对话。
+
+AstrBot 的模型提供商、插件、知识库等仍在其自身面板里配置（后台「打开 AstrBot 面板」）。
+内置运行时只负责托管进程与调用 OpenAPI；两个进程都只监听受信网络，生产环境请按第 8 节收口。
+
+> AstrBot 是独立的开源项目（AGPL-3.0-or-later，<https://github.com/AstrBotDevs/AstrBot>），
+> 其 4.29.4 源码内嵌在 `vendor/astrbot/`，许可证与来源见 `vendor/astrbot/README.md`。
+> 分发或商用前请自行确认 AGPL 源码提供、许可证与修改声明等义务。
 
 ## 2. 功能地图
 
 | 模块 | 现在能做什么 |
 | --- | --- |
-| 对话 | 文本/语音输入 → `asr_result` → AstrBot（或内置规则）→ 逐句 `tts_speak` → 字幕 + 嘴型 + 动作 |
+| 对话 | 文本/语音输入 → `asr_result` → **内置 AstrBot**（未就绪时回退本地 LLM/规则）→ 逐句 `tts_speak` → 字幕 + 嘴型 + 动作 |
+| AstrBot | 源码内嵌的 Python AstrBot：自动安装依赖、启停/重启、Dashboard 登录与 OpenAPI Key 签发、崩溃重启、日志、后台可视化配置与远程模式 |
 | 形象 | 默认「缘」，支持 **ZIP 运行时导入**（原生落盘 + 热重载，贴图自动降到 2048）；程序化待机摆头/呼吸/眨眼 |
 | 语音 | Web Speech ASR/TTS；麦克风电平反馈、回声消除/降噪约束、AudioRouter（同一时刻一路占用麦克风） |
 | 家居 | 设备开关/滑杆、场景、增删设备、离线校验、capabilities 校验、高风险二次确认、`risk_confirm` 回传 |
@@ -119,7 +210,7 @@ cd android
 | 历史 | IndexedDB 时序点、1h/24h/7d/30d、raw/avg/max/min、SVG 折线/柱状、统计摘要、演示数据 |
 | 插件 | ZIP 安装、路径穿越/文件数/50MB 限制、ECDSA P-256 验签、SHA-256 清单、**签名覆盖包内全部文件**、坏签名硬拒绝、official/self_signed/unsigned、权限范围、启停/卸载/权限撤销、崩溃 3 次自动禁用 |
 | 插件页面 | uiSchema：text/card/group/switch/slider/button/input/select/colorpicker/table/chart，`state://` / `device://` / `history://`，`visibleWhen`，10Hz 刷新节流 |
-| 插件执行 | WASM Worker 沙盒，16MB 内存上限、500ms 超时、`plugin_init` / `plugin_on_tool_call` |
+| 插件执行 | WASM Worker 沙盒，16MB 内存上限、800ms 超时（固定）、`plugin_init` / `plugin_on_tool_call` |
 | 市场 | 列表/详情/下载/吊销、官方签名校验、公钥 TOFU 导入、自定义源；市场包仅允许纯 UI 插件 |
 | 后台 | Basic + 会话 Cookie + CSRF + Origin 校验、5 次失败锁 5 分钟；设备/插件/告警/记忆/审计/日志/配置/备份 |
 | Agent | OpenAI 兼容 LLM、5 个工具、5 轮上限、3s/15s 超时、`role=tool` 续推、记忆注入、`tool_audit`、规则兜底 |
@@ -127,6 +218,8 @@ cd android
 | 系统 | 维护模式、开发者模式、前台服务常驻；麦克风/通知/联系人/电话/短信/定位/蓝牙/媒体/悬浮窗/所有文件等权限按需申请；设备所有者时 Kiosk Lock Task |
 | 架构 | `npm run boundary` 检查分层矩阵、公共入口、循环依赖、未声明依赖与兼容壳，CI 必跑 |
 | 配置 | `server/config.mjs` 是唯一环境变量入口；生产模式拒绝演示 TOKEN/密码 |
+| 面板 | 最右 60px 面板栏 + 352px 右列；「家」是自带面板，下载插件经 `ui.panel` + `ui:panel` 进栏；关闭 / 使用 / 卸载、空态恢复、单面板失败隔离与上次面板记忆 |
+| 设置 | 一级 5 行（连接 / 助手 / 外观 / 高级 / 开发者），二级页承载 18 项日常参数；模型服务可在平板填 Key 并测连通；开发者区由软锁保护，内置运行日志与脱敏诊断包 |
 
 ## 3. 规范映射
 
@@ -179,8 +272,13 @@ plugin.wasm           # service / data_processor / 带工具时
 - 信任等级：`official`（内置/市场公钥）、`self_signed`（用户导入公钥）、`unsigned`（仅开发者模式）。
 - 自签名/未签名插件不得控制高风险设备、不得注册 high 风险工具；未签名不得申请 `network:connect`。
 - 市场包只允许纯 UI 插件（`type=ui_page` 且无 `tools`），不作为代码执行通道。
-- 示例包：`web/plugins/demo-night.zip`，生成脚本 `tools/wasm/make-sample.mjs`
-  （先 `cd tools/wasm && npm install`，再用 wabt 编译 WAT 并签名）。
+- **下载面板**：`ui_page` 插件在 manifest 里声明 `ui.panel` 并申请 `ui:panel` 权限后，
+  安装即进入最右面板栏；`ui:panel` 只决定“能否进栏”，`device://` 动作仍按插件的
+  `device:control` / `device:state` 范围判定。`ui.panel.title` / `icon` ≤ 8 字符。
+- 示例包：`web/plugins/demo-night.zip`（`demo.night`，含 `ui.panel`）。
+  - 更新内容并重签名：`node tools/make-demo-plugin.mjs`（复用 `tools/wasm/demo-private.pem`，不轮换密钥）；
+  - 从零生成（WAT→WASM + 重新生成演示密钥对）：`tools/wasm/make-sample.mjs`
+    （先 `cd tools/wasm && npm install`；会轮换 `demo-official` 密钥，仅限开发）。
 
 ## 5. 服务端
 
@@ -191,7 +289,8 @@ node server/start.mjs
   ├─ kernel/           结构化日志
   ├─ devices/          设备目录、风险判定、名称解析
   ├─ store/            SQLite / JSON 双后端 + 按领域拆分的 repos
-  ├─ agent/            LLM / tools / rules / text
+  ├─ agent/            LLM / tools / rules / text / intent（本地设备意图）
+  ├─ astrbot/          AstrBot 内置运行时：settings / installer / supervisor / client / runtime
   ├─ bridge/           WebSocket 桥 8899：协议、风险确认、插件工具转发、管理端 RPC
   ├─ admin/            局域网后台 8090：Basic/Cookie/CSRF/限流，静态页面 /admin
   └─ market/           插件市场 8091：列表/详情/下载/吊销/公钥
@@ -207,37 +306,79 @@ node server/start.mjs
 | `ADMIN_PASSWORD` | 后台密码；生产模式至少 12 位且不能是 `ghost-admin` |
 | `GHOST_DATA_DIR` / `GHOST_MARKET_DIR` | 数据与市场目录，默认 `server/data`、`market` |
 | `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` | OpenAI 兼容服务；不配则规则兜底 |
+| `ASTRBOT_ENABLED` | 是否启用内置 AstrBot，默认 `1`；`0` 完全关闭 |
+| `ASTRBOT_MODE` | `local`（托管 Python 进程，默认）或 `remote`（连接已有 AstrBot） |
+| `ASTRBOT_PORT` | AstrBot Dashboard/OpenAPI 端口，默认 6185，不能与其它端口重复 |
+| `ASTRBOT_DASHBOARD_HOST` | Dashboard 监听地址，默认 `127.0.0.1`（仅本机）；`0.0.0.0` 才允许局域网访问 |
+| `ASTRBOT_HOME` | AstrBot 根目录与 venv，默认 `server/data/astrbot` |
+| `ASTRBOT_PYTHON` | Python 3.12+ 解释器路径，留空自动探测 |
+| `ASTRBOT_AUTO_START` | 是否随主服务启动，默认 `1` |
+| `ASTRBOT_AUTO_INSTALL` | 首次启动自动安装内嵌源码的 Python 依赖，默认 `0`（建议先手动点一次） |
+| `ASTRBOT_BASE_URL` | 远程模式地址，例如 `http://192.168.1.10:6185` |
+| `ASTRBOT_API_KEY` | 远程模式的 OpenAPI Key（`abk_...`） |
+| `ASTRBOT_DASHBOARD_PASSWORD` | 本地实例的 Dashboard 密码；留空自动生成 |
+| `ASTRBOT_USERNAME` / `ASTRBOT_SESSION` | 调用 OpenAPI 的用户名与会话 ID，默认 `ghost` / `ghost-main` |
+| `ASTRBOT_PIP_INDEX` | pip 镜像，例如清华源，安装慢时使用 |
 
 LLM 未配置或不可达时走内置意图规则；配置后启用 Function Calling、记忆检索与审计。
 服务端数据默认落在 `server/data/ghost.db`（SQLite，`node:sqlite`），Node < 22.5 会自动退化为 JSON；
 市场密钥在 `market/keys/`（私钥仅本地，已 gitignore）。
 
+### 5.1 在平板上配置模型服务（v0.5）
+
+设置 → 助手 → **模型服务**：填接口地址（OpenAI 兼容，到 `/v1` 即可）、模型与 API Key，
+点「测试连接」确认连通后再保存。
+
+- Key **只发送到服务端**并持久化到 store；平板界面、设置导出与运行日志都只显示尾号，不保留明文；
+- 平板保存的配置优先于 `LLM_BASE_URL` 等环境变量；未配置时继续走规则兜底；
+- 接口地址只接受 `http/https`，保存前会做 URL 校验。
+
+### 5.2 开发者选项（软锁）
+
+设置 → 开发者默认锁定，口令 **`admin123`**（仅客户端校验，不进入任何日志或导出）。
+
+- 连续输错 3 次冷却 60 秒；刷新页面或重启 App 即回到锁定；关闭设置再打开保持当前状态；
+- 解锁后才有形象微调、调试工具与运行日志；「复制诊断包」会自动隐藏令牌与 API Key；
+- 这是**软锁**：挡误触和乱改，挡不住能读客户端代码或直接连桥的人。服务端后台密码与 TOKEN
+  明文永远不会进入设置界面；生产模式请使用独立强口令的 `ADMIN_PASSWORD`，`admin123`
+  会因长度不足被直接拒绝。
+
+界面：一级列表见 [17-settings-v3.png](docs/screenshots/17-settings-v3.png)，
+解锁后的开发者区（含运行日志）见 [18-settings-developer.png](docs/screenshots/18-settings-developer.png)。
+
 验证（详细分层见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)）：
 
 ```bash
-npm test                # 边界检查 + 单元/安全测试 + 36 项集成测试
+npm test                # 边界检查 + ESLint + 153 项单元/安全测试 + 41 项集成测试
 npm run boundary        # 只跑模块边界
-npm run test:unit       # 告警 DSL / ZIP / 协议 / 平台 / 插件验签 / 配置
+npm run lint            # no-undef / no-unused-vars（CI 必跑）
+npm run test:unit       # 告警 DSL / 设置模型 / 开发者锁 / 日志脱敏 / 插件运行时 / 静态服务 / 配置 / AstrBot
 npm run test:integration
 node tools/e2e.mjs      # 端到端：连接→对话→告警→插件→历史→刷新恢复
 node tools/smoke.mjs    # 界面冒烟：设置、7 个控制台标签、ui-engine 全节点
 ```
 
-`e2e.mjs` / `smoke.mjs` 需要先启动 `npm run web` 与 `npm start`，且依赖本机 Edge（不属于 CI）。
+`e2e.mjs` / `smoke.mjs` 需要先启动 `npm run web` 与 `npm start`；
+浏览器默认探测本机 Edge / Chrome，也可用 `BROWSER_PATH` 指定可执行文件（不属于 CI）。
 
 ## 6. 目录
 
 ```
 web/                       平板界面（零构建 ESM）
   src/main.js              组合根：平台/存储/装配/启动
-  src/app/                 settings / chat-log / speech / downlink / actions / admin-rpc /
-                           alerts-engine / device-sync / trust-keys / voice-watch
+  src/app/                 settings / runtime-presets / llm-config / keep-awake / chat-log /
+                           speech / downlink / actions / admin-rpc / alerts-engine /
+                           device-sync / trust-keys / voice-watch
   src/platform/            浏览器与 Android GhostShell 适配
-  src/shared/              dom / host / time
-  src/ui/                  首页壳层、设备面板、字幕、设置弹层、确认框、toast、插件示例
+  src/shared/              dom / host / time（含免打扰判定）
+  src/ui/                  首页壳层、面板宿主、设备面板、字幕、确认框、toast、插件示例
+  src/ui/panels/           自带面板注册表（home）+ 下载面板适配（ui-engine）+ 面板栏 HTML
+  src/ui/settings/         设置二级页（connection / assistant / appearance / advanced /
+                           developer）、dev-lock、字段渲染、运行日志
   src/pages/console/       控制台壳层 + 7 个标签页
   src/core/                protocol / bus / client / db（驱动拆分）/ home / alerts（parser+engine）/
                            voice / avatar / native-avatar / models / model-import / market /
+                           settings-schema（设置模型）/ log-buffer（运行日志）/ ws-url（地址与令牌）/
                            ui-engine（format/address/table/chart）
   src/core/plugins/        index（公共入口）/ zip / verify / permissions / runtime / manager
   src/core/db/             index / schema / idb-driver / fallback-driver
@@ -249,10 +390,13 @@ server/                    进程入口 + 组合根 + 领域
   kernel/                  结构化日志
   devices/                 设备目录、风险判定、名称解析
   store/                   schema / helpers / security / json-store / sqlite / repos / facade
-  agent/                   llm / tools / rules / text
+  agent/                   llm / tools / rules / text / intent
+  astrbot/                 settings / vendor / astrbot-config / installer / supervisor / client / runtime
+                           （公共入口 index.mjs）
   bridge/                  createBridge 实例 + 单连接会话
   admin/                   http / auth / live2d / routes/*
   market/                  zip / keys / catalog / index
+vendor/astrbot/            AstrBot 4.29.4 内嵌源码（第三方，AGPL）+ requirements/LICENSE/SOURCE.json
 android/
   app/src/main/java/       MainActivity / ShellBridge / AppPermissions / KioskController /
                            SystemIntents / AudioVad / AssetServer / ImportedModels /
@@ -261,8 +405,8 @@ android/
   third_party/cubism/      Cubism SDK 5-r.5（Core / Framework / Common / shaders）
 dist/                      APK
 docs/                      截图、验收对照、ARCHITECTURE.md、MODULES.md、SECURITY.md
-tools/                     boundary / unit.test / security.test / config.test / e2e / smoke /
-                           check / 模型预处理 / 示例插件生成
+tools/                     boundary / unit.test / security.test / config.test / astrbot.test /
+                           e2e / smoke / check / 模型预处理 / 示例插件生成
 .github/workflows/ci.yml   CI：边界 + 单元/安全 + 集成
 ```
 
@@ -301,7 +445,7 @@ APK 内不再用 `http://appassets...` 直接加载页面（非安全上下文�
 
 ### 7.3 导入新模型（运行时 ZIP）
 
-设置 → **导入模型 → 选择 ZIP**，平板端会直接解析并热加载，不需要重新打包：
+设置 → 外观 → **导入模型 → 选择 ZIP**，平板端会直接解析并热加载，不需要重新打包：
 
 1. 校验：ZIP 内必须有 `.model3.json`、`moc3` 文件头与版本（≤5）、文件数/总大小上限；
 2. 分块（192KB base64）写入应用私有目录 `files/models/<id>/`，路径穿越会被拒绝；
@@ -313,7 +457,7 @@ APK 内不再用 `http://appassets...` 直接加载页面（非安全上下文�
 
 ### 7.4 权限、常驻与 Kiosk
 
-设置 →「设备权限」里会显示每一项的实时状态，并可按需申请：
+设置 → 高级 →「系统权限」会显示麦克风、通知、悬浮窗的实时状态，并可一键打开系统设置管理全部权限：
 
 - **首次启动**只申请麦克风 + 通知，避免一上来弹十几个敏感权限；
 - **运行时权限**（一键申请）：联系人、电话/通话记录、短信、定位、蓝牙/附近设备、媒体/文件、麦克风、通知；
@@ -322,6 +466,28 @@ APK 内不再用 `http://appassets...` 直接加载页面（非安全上下文�
 - **Kiosk**：先用 `adb shell dpm set-device-owner com.ghost.assistant/.GhostDeviceAdmin` 设为设备所有者，再点「Kiosk 模式」进入 Lock Task。
 
 短信、通话记录、联系人属于高敏感权限，仅在你主动点击时申请，应用内不会后台上传；如果上架应用商店，需要移除这些权限。
+
+### 7.5 面板栏与下载面板
+
+导航固定为三块，不再靠「多加一个入口」解决（见 [PLAN §6.2](docs/PLAN-v0.5.md)）：
+
+- **最右 60px 面板栏**常驻：自带在前、下载在后；底部固定「控制台」并显示未读告警数，顶栏只留连接与设置；
+- **右列 352px** 承载当前面板：切面板只替换内容区，舞台、顶栏与左下对话不重建；
+- **全屏控制台**继续负责 7 个标签的深度管理，栏内不复制标签。
+
+行为：
+
+- 「家」是 `builtin` 面板：随包发布、可关闭 / 使用、不可卸载，不进信任链、不跑 WASM；
+  关闭只从栏隐藏，配置与数据保留；全部关闭时右列显示空态 +「打开面板管理」；
+- 下载面板：`ui.panel` + `ui:panel` 进栏，同样可关闭 / 使用，并额外可卸载；与自带共用一条栏；
+- 管理入口统一在 **控制台 → 插件 → 面板管理**：自带只有「使用 / 关闭」，下载另有「卸载」；
+- 单个面板 `mount()` 抛错只显示错误卡（可重试），栏位保留，舞台与对话不受影响；
+- 布局：1280 下 `60 + 18 + 352`，舞台保留 850；≤1100 栏收成浮层开关 + 320px 覆盖面板，
+  不压缩舞台。
+
+![面板栏（1280）](docs/screenshots/19-panel-rail-home.png)
+![下载面板](docs/screenshots/20-panel-downloaded.png)
+![窄屏浮层](docs/screenshots/21-panel-narrow.png)
 
 ## 8. 生产部署检查清单
 
@@ -345,6 +511,9 @@ APK 内不再用 `http://appassets...` 直接加载页面（非安全上下文�
 - 真实 MQTT / Home Assistant / 串口适配器未接入，设备目录由内置 `ha_mqtt` 模拟。
 - 后台的配置/信任公钥/记忆仍以服务端存储为准，与平板端本地数据尚未合并。
 - 未签名插件与 `ws://` 仅适合家庭内网联调，生产需 `wss://` + 正式签名密钥。
+- AstrBot 源码已内嵌，但首次安装仍需 Python 3.12+ 与网络来装 Python 依赖（约数百 MB）；
+  离线部署可预先准备 `server/data/astrbot/venv`，或改用「远程 AstrBot」模式。
+- AstrBot 采用 AGPL-3.0-or-later，分发/商用前请自行确认其许可证义务。
 - 发布签名使用仓库内演示 keystore，正式发布必须替换。
 - 未提供 systemd / Docker / 安装包等部署制品，当前以 `npm start` 进程方式运行。
 - 模型为「缘」（用户提供）；正式发布请确认素材授权，替换模型改 `web/src/core/models.js`。

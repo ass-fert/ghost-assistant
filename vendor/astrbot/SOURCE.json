@@ -1,0 +1,13 @@
+{
+  "name": "AstrBot",
+  "version": "4.29.4",
+  "upstream": "https://github.com/AstrBotDevs/AstrBot",
+  "pypi": "astrbot==4.29.4",
+  "license": "AGPL-3.0-or-later",
+  "source": "astrbot-4.29.4-py3-none-any.whl",
+  "vendoredAt": "2026-11-28",
+  "path": "vendor/astrbot/astrbot",
+  "pythonpathRoot": "vendor/astrbot",
+  "dependencies": "requirements.txt",
+  "note": "Third-party source; the only integration point is server/astrbot."
+}

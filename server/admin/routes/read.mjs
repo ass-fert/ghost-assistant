@@ -18,6 +18,20 @@ export async function readRoutes(ctx, req, res, url, path) {
     return true;
   }
 
+  if (path === '/api/astrbot/status') {
+    if (!ctx.astrbot) {
+      sendJson(res, 200, { ok: true, available: false, state: 'unavailable', message: 'AstrBot 运行时未装配' });
+      return true;
+    }
+    sendJson(res, 200, {
+      ok: true,
+      available: true,
+      ...ctx.astrbot.status(),
+      logs: ctx.astrbot.logs(80),
+    });
+    return true;
+  }
+
   if (path === '/api/plugin/list') {
     await rpcRoute(res, 'plugin.list', {});
     return true;
@@ -53,7 +67,10 @@ export async function readRoutes(ctx, req, res, url, path) {
   }
 
   if (path === '/api/config/get') {
-    sendJson(res, 200, { ok: true, config: ctx.maskConfigObject(store.getAllConfig()) });
+    const config = ctx.maskConfigObject(store.getAllConfig());
+    // AstrBot 配置由专用 /api/astrbot/* 接口管理，避免通用配置页误覆盖嵌套对象。
+    delete config['astrbot.config'];
+    sendJson(res, 200, { ok: true, config });
     return true;
   }
 

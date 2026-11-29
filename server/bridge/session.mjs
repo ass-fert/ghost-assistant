@@ -3,6 +3,7 @@
  * 所有共享状态都挂在 bridge 实例上，不再访问模块级变量。
  */
 import { splitSentences } from '../agent/index.mjs';
+import { isHighRisk } from '../devices/index.mjs';
 
 const RISK_TIMEOUT_MS = 12000;
 const PLUGIN_TIMEOUT_MS = 5000;
@@ -65,7 +66,7 @@ export function createSession(bridge, socket) {
     const toolCallId = bridge.nextId('t');
     const device = bridge.devices.get(deviceId);
     send({ type: 'device_control', toolCallId, deviceId, cmd });
-    if (device?.extra?.riskLevel === 'high') {
+    if (isHighRisk(device)) {
       // 记录一次待确认，用于用户取消时给出反馈。
       const noticeTimer = setTimeout(() => {
         session.riskNotices.delete(toolCallId);
@@ -163,7 +164,7 @@ export function createSession(bridge, socket) {
           riskLevel:
             message.extra?.riskLevel ??
             previous.extra?.riskLevel ??
-            (String(message.deviceId).includes('lock') ? 'high' : 'low'),
+            (isHighRisk({ deviceId: message.deviceId, extra: message.extra }) ? 'high' : 'low'),
         },
       };
       bridge.devices.set(message.deviceId, entity);
@@ -236,6 +237,11 @@ export function createSession(bridge, socket) {
       return;
     }
 
+    if (message.type === 'llm_status' || message.type === 'llm_config' || message.type === 'llm_test') {
+      handleLlmRequest(bridge, session, message);
+      return;
+    }
+
     if (message.type.startsWith('plugin_')) {
       handlePluginUpstream(bridge, session, message);
       return;
@@ -301,4 +307,42 @@ function handlePluginUpstream(bridge, session, message) {
     /* 忽略审计失败 */
   }
   session.send({ type: 'ack', of: message.type, ts: Date.now() });
+}
+
+/**
+ * LLM 配置通道（平板 → 服务端）：
+ *   llm_status 查询（密钥只回尾号）、llm_config 写入、llm_test 连通性测试。
+ * 只做这三件事，不暴露通用配置读写。
+ */
+async function handleLlmRequest(bridge, session, message) {
+  const requestId = String(message.requestId ?? '');
+  const reply = (ok, payload) => session.send({
+    type: message.type,
+    requestId,
+    ok,
+    ...(ok ? { data: payload } : { error: { message: String(payload?.message ?? payload ?? '请求失败') } }),
+  });
+
+  const agent = bridge.agent;
+  if (!agent?.llmStatus) {
+    reply(false, '服务端 Agent 不可用');
+    return;
+  }
+  try {
+    if (message.type === 'llm_status') {
+      reply(true, agent.llmStatus());
+    } else if (message.type === 'llm_config') {
+      reply(true, agent.configureLlm({
+        baseUrl: message.baseUrl,
+        model: message.model,
+        apiKey: message.apiKey,
+        clearKey: message.clearKey === true,
+      }));
+    } else {
+      reply(true, await agent.testLlm());
+    }
+  } catch (error) {
+    bridge.log('LLM 配置请求失败', error.message);
+    reply(false, error);
+  }
 }

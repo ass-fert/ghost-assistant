@@ -6,11 +6,19 @@ import { WasmSandbox } from './runtime.js';
 const MAX_ZIP_BYTES = 50 * 1024 * 1024;
 const MAX_FILES = 2000;
 const MAX_UNCOMPRESSED = 50 * 1024 * 1024;
+const NET_TIMEOUT_MS = 8000;
+const NET_MAX_BYTES = 256 * 1024;
 const API_VERSION = 1;
 const PLUGIN_TYPES = ['driver', 'ui_page', 'data_processor', 'live2d_model', 'service'];
 const ID_RE = /^[a-z0-9][a-z0-9._-]{2,63}$/;
 
 const semver = (v) => String(v).split('.').map((n) => Number.parseInt(n, 10) || 0);
+
+/** 沙盒超时：100ms ~ 10s，非法值回退 500ms。 */
+function sanitizeTimeout(value) {
+  const numeric = Number(value);
+  return Number.isFinite(numeric) ? Math.min(10000, Math.max(100, numeric)) : 500;
+}
 const compareVersion = (a, b) => {
   const av = semver(a);
   const bv = semver(b);
@@ -29,11 +37,76 @@ function safePath(name) {
 }
 
 /**
+ * net_open 的参数归一化：调用方传的是 url，权限检查要的是 host / protocol。
+ * 只接受 TLS；其余协议在解析阶段就拒绝，避免把畸形字符串带进权限判断。
+ */
+export function normalizeNetArgs(args) {
+  let url;
+  try {
+    url = new URL(String(args?.url ?? ''));
+  } catch {
+    throw new Error('网络地址不合法');
+  }
+  if (!['https:', 'wss:'].includes(url.protocol)) throw new Error('只允许 TLS 连接');
+  return { url, host: url.hostname, protocol: url.protocol.replace(':', '') };
+}
+
+/** 带超时与响应上限的文本下载；超过上限直接中止，避免插件拖垮界面。 */
+export async function fetchTextLimited(fetchImpl, url, { timeoutMs = NET_TIMEOUT_MS, maxBytes = NET_MAX_BYTES } = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new Error('网络请求超时')), timeoutMs);
+  try {
+    const response = await fetchImpl(url, { credentials: 'omit', signal: controller.signal });
+    const chunks = [];
+    let size = 0;
+    if (response.body?.getReader) {
+      const reader = response.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.byteLength;
+        if (size > maxBytes) {
+          await reader.cancel().catch(() => {});
+          throw new Error(`响应超过 ${Math.round(maxBytes / 1024)}KB 上限`);
+        }
+        chunks.push(value);
+      }
+    } else {
+      const text = await response.text();
+      size = new TextEncoder().encode(text).byteLength;
+      if (size > maxBytes) throw new Error(`响应超过 ${Math.round(maxBytes / 1024)}KB 上限`);
+      return { status: response.status, body: text };
+    }
+    const merged = new Uint8Array(size);
+    let offset = 0;
+    for (const chunk of chunks) {
+      merged.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return { status: response.status, body: new TextDecoder().decode(merged) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
  * 插件管理器：安装 / 校验 / 生命周期 / 权限 / WASM 工具调用。
  * 对应指南第十七、十八步骤，以及市场客户端（第二十步骤）的落盘部分。
  */
 export class PluginManager {
-  constructor({ db, getDevice, listDevices, applyDeviceCommand, publishDevice, onAlert, onEvent, toast }) {
+  constructor({
+    db,
+    getDevice,
+    listDevices,
+    applyDeviceCommand,
+    publishDevice,
+    onAlert,
+    onEvent,
+    toast,
+    sandboxTimeoutMs = 500,
+    sandboxFactory = (options) => new WasmSandbox(options),
+    fetchImpl = (...args) => fetch(...args),
+  }) {
     this.db = db;
     this.getDevice = getDevice ?? (() => null);
     this.listDevices = listDevices ?? (() => []);
@@ -42,8 +115,25 @@ export class PluginManager {
     this.onAlert = onAlert ?? (() => {});
     this.onEvent = onEvent ?? (() => {});
     this.toast = toast ?? (() => {});
+    this.sandboxTimeoutMs = sanitizeTimeout(sandboxTimeoutMs);
+    // 沙盒与网络都经构造参数注入：单测可以替换成假实现，业务代码不感知。
+    this.sandboxFactory = sandboxFactory;
+    this.fetchImpl = fetchImpl;
     this.records = new Map();
     this.sandboxes = new Map();
+  }
+
+  /**
+   * 运行时调整沙盒超时（开发者选项）。
+   * 已创建的沙盒保留旧值，重建后生效；这里直接清掉，下次调用按新值重建。
+   */
+  configure({ sandboxTimeoutMs } = {}) {
+    const next = sanitizeTimeout(sandboxTimeoutMs ?? this.sandboxTimeoutMs);
+    if (next !== this.sandboxTimeoutMs) {
+      this.sandboxTimeoutMs = next;
+      for (const id of [...this.sandboxes.keys()]) this.#disposeSandbox(id);
+    }
+    return this.sandboxTimeoutMs;
   }
 
   async init() {
@@ -76,6 +166,29 @@ export class PluginManager {
       }
     }
     return tools;
+  }
+
+  /**
+   * 声明了 ui.panel 的下载面板。
+   * 默认只回启用中的（面板栏口径）；`enabledOnly:false` 用于控制台管理页，
+   * 否则停用后的面板会从列表里消失、无法恢复。
+   */
+  listPanels({ enabledOnly = true } = {}) {
+    return this.list()
+      .filter((record) => (!enabledOnly || record.enabled)
+        && record.type === 'ui_page'
+        && record.manifest?.ui?.panel
+        && (record.permissions ?? []).includes('ui:panel'))
+      .map((record) => ({
+        id: record.id,
+        title: record.manifest.ui.panel.title ?? record.name,
+        icon: record.manifest.ui.panel.icon ?? '🧩',
+        order: Number(record.manifest.ui.panel.order ?? 100),
+        installedAt: record.installedAt ?? 0,
+        permissions: record.permissions ?? [],
+        enabled: record.enabled !== false,
+      }))
+      .sort((a, b) => a.order - b.order || a.installedAt - b.installedAt || a.id.localeCompare(b.id));
   }
 
   async installFile(file, options = {}) {
@@ -240,6 +353,34 @@ export class PluginManager {
     if ((manifest.type === 'service' || manifest.type === 'data_processor') && !entry.wasm) {
       throw new Error(`${manifest.type} 插件缺少 entry.wasm`);
     }
+    this.#validatePanelMeta(manifest);
+  }
+
+  /**
+   * 面板元数据（ui.panel）只对 ui_page 开放，且必须显式申请 ui:panel 权限：
+   * 否则任何插件都能往面板栏里塞入口。字段保持窄口径，便于 UI 直接消费。
+   */
+  #validatePanelMeta(manifest) {
+    if (manifest.ui === undefined) return;
+    if (!manifest.ui || typeof manifest.ui !== 'object' || Array.isArray(manifest.ui)) {
+      throw new Error('ui 必须是对象');
+    }
+    if (manifest.ui.panel === undefined) return;
+    if (manifest.type !== 'ui_page') throw new Error('只有 ui_page 插件可以声明 ui.panel');
+    if (!(manifest.permissions ?? []).includes('ui:panel')) {
+      throw new Error('声明 ui.panel 必须同时申请 ui:panel 权限');
+    }
+    const panel = manifest.ui.panel;
+    if (!panel || typeof panel !== 'object' || Array.isArray(panel)) throw new Error('ui.panel 必须是对象');
+    if (panel.icon !== undefined && (typeof panel.icon !== 'string' || !panel.icon || panel.icon.length > 8)) {
+      throw new Error('ui.panel.icon 必须是不超过 8 字符的字符串');
+    }
+    if (panel.title !== undefined && (typeof panel.title !== 'string' || !panel.title || panel.title.length > 8)) {
+      throw new Error('ui.panel.title 必须是不超过 8 字符的字符串');
+    }
+    if (panel.order !== undefined && !Number.isFinite(Number(panel.order))) {
+      throw new Error('ui.panel.order 必须是数字');
+    }
   }
 
   async setEnabled(id, enabled) {
@@ -333,7 +474,7 @@ export class PluginManager {
         this.toast(`插件「${record.name}」连续崩溃 3 次，已自动禁用`);
       }
       await this.db.savePlugin?.(record).catch(() => {});
-      this.onEvent({ type: 'error', id, message: err.message });
+      this.onEvent({ type: 'error', id: record.id, message: err.message });
       throw err;
     } finally {
       await this.db.appendAudit?.({
@@ -351,8 +492,9 @@ export class PluginManager {
   async #sandboxFor(record, wasm) {
     const key = record.id;
     if (this.sandboxes.has(key)) return this.sandboxes.get(key);
-    const sandbox = new WasmSandbox({
+    const sandbox = this.sandboxFactory({
       pluginId: record.id,
+      timeoutMs: this.sandboxTimeoutMs,
       onLog: (text) => console.info(`[plugin:${record.id}]`, text),
     });
     await sandbox.init(wasm);
@@ -369,9 +511,11 @@ export class PluginManager {
   }
 
   /** 宿主能力统一入口（供后续 WASM 同步回调、service 插件与调试使用）。 */
-  async hostCall(record, method, args) {
+  async hostCall(record, method, args = {}) {
     const isHighRisk = args?.deviceId ? this.getDevice(args.deviceId)?.extra?.riskLevel === 'high' : false;
-    const denied = checkHostCall(record, method, args, { isHighRisk });
+    // net_open 的授权对象是 URL 里的 host：先归一化再鉴权，保证「检查的地址」与「请求的地址」一致。
+    const callArgs = method === 'net_open' ? normalizeNetArgs(args) : args;
+    const denied = checkHostCall(record, method, callArgs, { isHighRisk });
     if (denied) throw new Error(denied);
 
     switch (method) {
@@ -398,15 +542,8 @@ export class PluginManager {
           severity: args.severity ?? 'info',
         });
         return true;
-      case 'net_open': {
-        const url = new URL(args.url);
-        if (!['https:', 'wss:'].includes(url.protocol)) throw new Error('只允许 TLS 连接');
-        if (checkHostCall(record, 'net_open', { host: url.hostname, protocol: url.protocol.replace(':', '') }, { isHighRisk })) {
-          throw new Error('域名未授权');
-        }
-        const response = await fetch(url, { credentials: 'omit' });
-        return { status: response.status, body: await response.text() };
-      }
+      case 'net_open':
+        return fetchTextLimited(this.fetchImpl, callArgs.url);
       default:
         throw new Error(`不支持的宿主能力：${method}`);
     }
@@ -430,6 +567,7 @@ function normalizeMarketManifest(manifest, keyId) {
       case 'storage.read': add('storage:read'); break;
       case 'storage.write': add('storage:write'); break;
       case 'network.connect': add('network:connect'); break;
+      case 'ui.panel': add('ui:panel'); break;
       default:
         if (String(permission).includes(':')) add(permission);
     }

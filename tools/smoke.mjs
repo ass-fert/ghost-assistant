@@ -2,23 +2,23 @@ import { spawn } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { browserPath, headlessArgs } from './browser.mjs';
 
 /**
  * 界面冒烟测试：真实浏览器里把首页、设置、控制台 7 个标签、
  * 插件 ui_page 与确认框都点一遍，收集 console 错误。
  *
- * 前置：node server/serve.mjs web 与 node server/start.mjs 已启动。
+ * 前置：node server/serve.mjs web 与 node server/start.mjs 已启动；
+ * 浏览器可用 BROWSER_PATH 指定，否则探测本机 Edge / Chrome。
  */
-const EDGE = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
 const port = 9338;
 const profile = mkdtempSync(join(tmpdir(), 'ghost-smoke-'));
-const proc = spawn(EDGE, [
-  '--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`,
-  '--window-size=1280,800', '--force-device-scale-factor=1',
-  '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist',
-  '--no-first-run', '--no-default-browser-check', '--hide-scrollbars', '--disable-extensions',
-  'about:blank',
-], { stdio: 'ignore' });
+const proc = spawn(browserPath(), headlessArgs({ port, profile }), { stdio: 'ignore' });
+
+/** 可指向独立端口的联调栈：APP_URL=… WS_URL=ws://127.0.0.1:18899/ws */
+const APP_URL = process.env.APP_URL ?? 'http://127.0.0.1:8099/index.html';
+const WS_URL = String(process.env.WS_URL ?? '').trim();
+const WS_TOKEN = process.env.WS_TOKEN ?? 'ghost-demo';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let id = 0;
@@ -61,7 +61,7 @@ try {
   await send(ws, 'Page.enable');
   await send(ws, 'Runtime.enable');
   await send(ws, 'Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
-  await send(ws, 'Page.navigate', { url: 'http://127.0.0.1:8099/index.html' });
+  await send(ws, 'Page.navigate', { url: APP_URL });
   await sleep(10000);
 
   const evaluate = async (expression) => {
@@ -72,26 +72,167 @@ try {
     return result.result?.value;
   };
 
+  if (WS_URL) {
+    await evaluate(`__app.actions.updateSettings({ wsUrl: ${JSON.stringify(WS_URL)}, wsToken: ${JSON.stringify(WS_TOKEN)} }); __app.actions.reconnect(); true`);
+    await sleep(2500);
+    results.connection = await evaluate("__app.store.get().connection");
+  }
+
   results.boot = await evaluate("JSON.stringify({conn:__app.store.get().connection,devices:__app.store.get().devices.length})");
 
-  /* 设置弹层：打开、读权限、切字幕、关闭 */
+  /* 设置：一级 5 行 → 助手页 → 外观页 → 开发者锁 → 解锁后字段 */
   await evaluate("document.querySelector('#settings-btn').click()");
   await sleep(500);
   results.settings = await evaluate(`JSON.stringify({
     open: document.querySelector('#settings-sheet').classList.contains('open'),
-    hasModels: !!document.querySelector('#model-select'),
-    permission: document.querySelector('#perm-status')?.textContent,
+    rows: document.querySelectorAll('[data-page]').length,
+    pages: [...document.querySelectorAll('[data-page]')].map((n) => n.dataset.page),
     version: document.querySelector('#app-version')?.textContent
+  })`);
+
+  await evaluate("document.querySelector('[data-page=\"assistant\"]').click()");
+  await sleep(300);
+  results.assistant = await evaluate(`JSON.stringify({
+    hasLlm: !!document.querySelector('#llm-base'),
+    llmStatus: document.querySelector('[data-llm-status]')?.textContent,
+    fields: document.querySelectorAll('[data-setting]').length
   })`);
   await evaluate("document.querySelector('[data-setting=\"subtitles\"]').click()");
   await sleep(200);
   results.subtitlesOff = await evaluate("document.body.classList.contains('no-subtitles')");
   await evaluate("document.querySelector('[data-setting=\"subtitles\"]').click()");
+
+  await evaluate("document.querySelector('[data-back]').click()");
+  await sleep(200);
+  await evaluate("document.querySelector('[data-page=\"appearance\"]').click()");
+  await sleep(300);
+  results.appearance = await evaluate("JSON.stringify({hasModels: !!document.querySelector('#model-select')})");
+  await evaluate("document.querySelector('[data-back]').click()");
+  await sleep(200);
+
+  /* 开发者区：默认锁定、口令解锁、参数即时生效、日志面板可见 */
+  await evaluate("document.querySelector('[data-page=\"developer\"]').click()");
+  await sleep(300);
+  results.devLocked = await evaluate(`JSON.stringify({
+    lockCard: !!document.querySelector('[data-dev-unlock]'),
+    devFields: document.querySelectorAll('[data-setting]').length
+  })`);
+  await evaluate(`(() => {
+    document.querySelector('[data-dev-unlock]').click();
+    const form = document.querySelector('.dev-lock-form');
+    form.querySelector('[data-dev-pin]').value = 'admin123';
+    form.requestSubmit();
+  })()`);
+  await sleep(400);
+  results.devUnlocked = await evaluate(`JSON.stringify((() => {
+    const range = document.querySelector('[data-setting="idleAmplitude"]');
+    range.value = '1.2';
+    range.dispatchEvent(new Event('change', { bubbles: true }));
+    return {
+      banner: !!document.querySelector('[data-dev-banner]'),
+      fields: document.querySelectorAll('[data-setting]').length,
+      logPanel: !!document.querySelector('#log-panel'),
+      logRows: document.querySelectorAll('.log-row').length,
+      idleApplied: __app.store.get().settings.idleAmplitude === 1.2
+    };
+  })())`);
+
   await evaluate("document.querySelector('#settings-sheet [data-close]').click()");
   await sleep(500);
 
-  /* 控制台 7 个标签 */
-  await evaluate("document.querySelector('#console-btn').click()");
+  /* 面板栏：家是 builtin，控制台入口在栏底，顶栏图标已移除 */
+  results.panelRail = await evaluate(`JSON.stringify({
+    buttons: document.querySelectorAll('#panel-rail [data-panel]').length,
+    hasHome: !!document.querySelector('[data-panel="home"]'),
+    homeMounted: !!document.querySelector('#panel-column .home-panel'),
+    devices: document.querySelectorAll('#panel-column .device').length,
+    consoleEntry: !!document.querySelector('[data-panel-console]'),
+    topbarConsoleRemoved: !document.querySelector('#console-btn')
+  })`);
+
+  /* 布局验收：1280 舞台 ≥ 850；≤1100 面板 320 覆盖、栏收浮层 */
+  const setViewport = (width, height = 800) => send(ws, 'Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+  results.layoutWide = await evaluate(`JSON.stringify((() => {
+    const host = document.querySelector('#panel-host').getBoundingClientRect();
+    const column = document.querySelector('#panel-column').getBoundingClientRect();
+    const rail = document.querySelector('#panel-rail').getBoundingClientRect();
+    return { stage: Math.round(window.innerWidth - host.width), column: Math.round(column.width), rail: Math.round(rail.width) };
+  })())`);
+  await setViewport(1000);
+  await sleep(500);
+  results.layoutNarrow = await evaluate(`JSON.stringify((() => {
+    const column = document.querySelector('#panel-column').getBoundingClientRect();
+    return {
+      column: Math.round(column.width),
+      fixed: getComputedStyle(document.querySelector('#panel-column')).position === 'fixed',
+      overlayClosed: !document.querySelector('#panel-host').classList.contains('panel-open')
+    };
+  })())`);
+  await evaluate("document.querySelector('[data-panel-toggle]').click()");
+  await sleep(400);
+  results.layoutNarrowOpen = await evaluate(`JSON.stringify({
+    open: document.querySelector('#panel-host').classList.contains('panel-open'),
+    closeVisible: !!document.querySelector('.panel-close') && getComputedStyle(document.querySelector('.panel-close')).display !== 'none'
+  })`);
+  await evaluate("document.querySelector('[data-panel-close]').click()");
+  await setViewport(1280);
+  await sleep(400);
+
+  /* 安装带 ui.panel 的示例插件 → 进入面板栏 */
+  results.pluginInstall = await evaluate(`(async()=>{
+    try {
+      const b = await (await fetch('./plugins/demo-night.zip')).arrayBuffer();
+      const r = await __app.plugins.installBuffer(b, {source:'smoke'});
+      return JSON.stringify({id:r.id, trust:r.trust});
+    } catch (e) { return 'ERR ' + e.message; }
+  })()`);
+  await sleep(1000);
+  results.downloadedPanel = await evaluate(`JSON.stringify({
+    inRail: !!document.querySelector('[data-panel="demo.night"]'),
+    label: document.querySelector('[data-panel="demo.night"] .panel-rail-label')?.textContent,
+    panelOrder: [...document.querySelectorAll('#panel-rail [data-panel]')].map((n) => n.dataset.panel)
+  })`);
+
+  /* 切换下载面板：只换右列，舞台 / 左下对话 / 字幕不重建 */
+  await evaluate("document.querySelector('[data-panel=\"demo.night\"]').click()");
+  await sleep(800);
+  results.panelSwitch = await evaluate(`JSON.stringify({
+    demoMounted: !!document.querySelector('#panel-column .ui-page'),
+    demoControls: document.querySelectorAll('#panel-column .ui-page .switch, #panel-column .ui-page .slider-row').length,
+    homeUnmounted: !document.querySelector('#panel-column .home-panel'),
+    dockKept: !!document.querySelector('#ask') && !!document.querySelector('#transcript'),
+    devicesStillInStore: __app.store.get().devices.length
+  })`);
+
+  /* 故障隔离：mount 抛错只显示错误卡，恢复后回到面板 */
+  results.panelError = await evaluate(`(async()=>{
+    const host = __app.ui.panels;
+    await host.selectPanel('home');
+    const def = host.list().find((panel) => panel.id === 'home');
+    const original = def.mount;
+    def.mount = async () => { throw new Error('smoke 故障注入'); };
+    await host.remount();
+    const shown = !!document.querySelector('.panel-error');
+    const railKept = !!document.querySelector('[data-panel="home"]');
+    def.mount = original;
+    await host.remount();
+    return JSON.stringify({shown, railKept, recovered: !!document.querySelector('#panel-column .home-panel')});
+  })()`);
+
+  /* 全部关闭 → 空态 + 面板管理入口；恢复「家」 */
+  results.panelEmpty = await evaluate(`(async()=>{
+    const host = __app.ui.panels;
+    await host.setPanelEnabled('home', false);
+    await host.setPanelEnabled('demo.night', false);
+    const empty = !!document.querySelector('.panel-empty');
+    const manage = !!document.querySelector('[data-panel-manage]');
+    await host.setPanelEnabled('home', true);
+    await host.setPanelEnabled('demo.night', true);
+    return JSON.stringify({empty, manage, restored: !!document.querySelector('#panel-column .home-panel')});
+  })()`);
+
+  /* 控制台 7 个标签（入口在面板栏底部） */
+  await evaluate("document.querySelector('[data-panel-console]').click()");
   await sleep(800);
   results.tabs = {};
   for (const tab of ['history', 'alerts', 'devices', 'plugins', 'market', 'data', 'admin']) {
@@ -104,14 +245,7 @@ try {
     })`);
   }
 
-  /* 安装示例插件 → 打开 ui_page 面板 → 返回 */
-  results.pluginInstall = await evaluate(`(async()=>{
-    try {
-      const b = await (await fetch('./plugins/demo-night.zip')).arrayBuffer();
-      const r = await __app.plugins.installBuffer(b, {source:'smoke'});
-      return JSON.stringify({id:r.id, trust:r.trust});
-    } catch (e) { return 'ERR ' + e.message; }
-  })()`);
+  /* 全屏插件页保留：从控制台「打开」进入 ui_page */
   await evaluate("document.querySelector('.console-tab[data-tab=\"plugins\"]').click()");
   await sleep(1000);
   await evaluate(`(() => {

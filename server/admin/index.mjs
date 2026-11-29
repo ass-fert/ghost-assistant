@@ -24,6 +24,7 @@ import { memoryRoutes } from './routes/memory.mjs';
 import { backupRoutes } from './routes/backup.mjs';
 import { trustRoutes } from './routes/trust.mjs';
 import { marketRoutes } from './routes/market.mjs';
+import { astrbotRoutes } from './routes/astrbot.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_ADMIN_PORT = 8090;
@@ -38,6 +39,7 @@ const POST_ROUTES = [
   backupRoutes,
   trustRoutes,
   marketRoutes,
+  astrbotRoutes,
 ];
 
 function loadAdminHtml() {
@@ -53,8 +55,10 @@ export async function startAdmin(options = {}) {
   if (!options.store) throw new Error('startAdmin 必须注入 store（资源生命周期由组合根负责）');
   if (!options.password) throw new Error('startAdmin 必须显式提供后台密码');
   const port = Number(options.port ?? DEFAULT_ADMIN_PORT);
+  const host = String(options.host ?? '0.0.0.0');
   const store = options.store;
   const bridge = options.bridge ?? null;
+  const astrbot = options.astrbot ?? null;
   const bridgeOnline = () => bridge?.isClientOnline?.() ?? false;
   const bridgeClients = () => bridge?.getClientCount?.() ?? 0;
   const rpc = (method, params, opts) => {
@@ -124,6 +128,7 @@ export async function startAdmin(options = {}) {
   const ctx = {
     store,
     bridge,
+    astrbot,
     bridgeOnline,
     bridgeClients,
     rpc,
@@ -197,10 +202,10 @@ export async function startAdmin(options = {}) {
     };
     http.once('error', onError);
     http.once('listening', onListening);
-    http.listen(port, '0.0.0.0');
+    http.listen(port, host);
   });
 
-  console.log(`[admin] http://0.0.0.0:${port}/admin（局域网后台，默认密码由 ADMIN_PASSWORD 控制）`);
+  console.log(`[admin] http://${host}:${port}/admin（局域网后台，默认密码由 ADMIN_PASSWORD 控制）`);
 
   return {
     port,

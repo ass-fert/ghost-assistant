@@ -1,6 +1,6 @@
 /** IndexedDB 驱动：对象仓库定义来自 ./schema.js。 */
 import { DB_NAME, DB_VERSION, STORE_DEFS, STORE_NAMES } from './schema.js';
-import { buildIdbRange, cloneValue, compareKeys, keyId, pickKey, reqOf, runTx } from './helpers.js';
+import { buildIdbRange, compareKeys, reqOf, runTx } from './helpers.js';
 
 export class IdbDriver {
   constructor(database) {

@@ -1,5 +1,5 @@
 /** localStorage / 内存退化驱动。 */
-import { FALLBACK_KEY, STORE_BY_NAME, STORE_DEFS } from './schema.js';
+import { DB_VERSION, FALLBACK_KEY, STORE_BY_NAME, STORE_DEFS } from './schema.js';
 import { cloneValue, compareKeys, hasLocalStorage, keyId, pickKey } from './helpers.js';
 
 export class FallbackDriver {

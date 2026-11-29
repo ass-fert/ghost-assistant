@@ -1,18 +1,12 @@
 import { spawn } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { browserPath, headlessArgs } from './browser.mjs';
 
-const EDGE = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
 const port = 9337;
 const profile = mkdtempSync(join(tmpdir(), 'ghost-e2e-'));
-const proc = spawn(EDGE, [
-  '--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`,
-  '--window-size=1280,800', '--force-device-scale-factor=1',
-  '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist',
-  '--no-first-run', '--no-default-browser-check', '--hide-scrollbars', '--disable-extensions',
-  'about:blank',
-], { stdio: 'ignore' });
+const proc = spawn(browserPath(), headlessArgs({ port, profile }), { stdio: 'ignore' });
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let id = 0;

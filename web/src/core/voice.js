@@ -1,5 +1,32 @@
 import { DIALOG } from './protocol.js';
 
+const DEFAULT_OPTIONS = Object.freeze({
+  lang: 'zh-CN',
+  voiceName: '',
+  rate: 1,
+  volume: 1,
+  simulateCharMs: 80,
+  simulateMinMs: 900,
+  simulateMaxMs: 6000,
+});
+
+function sanitizeOptions(input = {}) {
+  const source = input && typeof input === 'object' ? input : {};
+  const num = (value, fallback, min, max) => {
+    const numeric = Number(value);
+    return Number.isFinite(numeric) ? Math.min(max, Math.max(min, numeric)) : fallback;
+  };
+  return {
+    lang: typeof source.lang === 'string' && source.lang ? source.lang.slice(0, 16) : DEFAULT_OPTIONS.lang,
+    voiceName: typeof source.voiceName === 'string' ? source.voiceName.slice(0, 128) : '',
+    rate: num(source.rate, DEFAULT_OPTIONS.rate, 0.5, 2),
+    volume: num(source.volume, DEFAULT_OPTIONS.volume, 0, 1),
+    simulateCharMs: num(source.simulateCharMs, DEFAULT_OPTIONS.simulateCharMs, 20, 1000),
+    simulateMinMs: num(source.simulateMinMs, DEFAULT_OPTIONS.simulateMinMs, 100, 20000),
+    simulateMaxMs: num(source.simulateMaxMs, DEFAULT_OPTIONS.simulateMaxMs, 500, 60000),
+  };
+}
+
 /**
  * 语音链路（对应 :voice 原型简化版）：
  * - TTS：Web Speech Synthesis，失败时按文本长度模拟播报时长，保证演示闭环
@@ -7,11 +34,12 @@ import { DIALOG } from './protocol.js';
  * 状态变化通过 onState 抛给上层（对话框状态机）。
  */
 export class VoiceIO {
-  constructor({ onState, onPartial, onFinal, onLevel }) {
+  constructor({ onState, onPartial, onFinal, onLevel, options = {} }) {
     this.onState = onState ?? (() => {});
     this.onPartial = onPartial ?? (() => {});
     this.onFinal = onFinal ?? (() => {});
     this.onLevel = onLevel ?? (() => {});
+    this.options = sanitizeOptions(options);
     this.recognition = null;
     this.speaking = false;
     this.listening = false;
@@ -23,6 +51,29 @@ export class VoiceIO {
     if (window.speechSynthesis) {
       window.speechSynthesis.addEventListener?.('voiceschanged', () => this.#pickVoice());
     }
+  }
+
+  /** 运行时调整识别语言、音色与播报节奏（设置面板）。 */
+  configure(options = {}) {
+    const next = sanitizeOptions({ ...this.options, ...options });
+    const pickChanged = next.lang !== this.options.lang || next.voiceName !== this.options.voiceName;
+    this.options = next;
+    if (pickChanged) this.#pickVoice();
+    return this.options;
+  }
+
+  /** 系统可用的 TTS 音色（按名称去重，供设置面板渲染）。 */
+  listVoices() {
+    const voices = window.speechSynthesis?.getVoices?.() ?? [];
+    const seen = new Set();
+    const out = [];
+    for (const voice of voices) {
+      const value = String(voice.name ?? '');
+      if (!value || seen.has(value)) continue;
+      seen.add(value);
+      out.push({ value, label: voice.lang ? `${value}（${voice.lang}）` : value });
+    }
+    return out;
   }
 
   get asrSupported() {
@@ -80,9 +131,20 @@ export class VoiceIO {
 
   #pickVoice() {
     const voices = window.speechSynthesis?.getVoices?.() ?? [];
-    this.voice = voices.find((v) => /zh[-_]CN/i.test(v.lang) && /female|女|Xiaoxiao|Huihui|Yaoyao/i.test(v.name))
-      ?? voices.find((v) => /zh[-_]CN/i.test(v.lang))
-      ?? voices.find((v) => /^zh/i.test(v.lang))
+    const wanted = String(this.options.voiceName ?? '').trim();
+    if (wanted) {
+      const exact = voices.find((voice) => voice.name === wanted || voice.voiceURI === wanted);
+      if (exact) {
+        this.voice = exact;
+        return;
+      }
+    }
+    const lang = String(this.options.lang).toLowerCase().replace('_', '-');
+    const sameLang = (voice) => String(voice.lang ?? '').toLowerCase().replace('_', '-') === lang;
+    const sameFamily = (voice) => String(voice.lang ?? '').toLowerCase().startsWith(lang.slice(0, 2));
+    this.voice = voices.find((v) => sameLang(v) && /female|女|Xiaoxiao|Huihui|Yaoyao/i.test(v.name))
+      ?? voices.find(sameLang)
+      ?? voices.find(sameFamily)
       ?? null;
   }
 
@@ -94,7 +156,8 @@ export class VoiceIO {
     this.onState(DIALOG.SPEAKING);
 
     const simulated = () => new Promise((resolve) => {
-      const duration = Math.min(9000, Math.max(1200, text.length * 165));
+      const { simulateCharMs, simulateMinMs, simulateMaxMs } = this.options;
+      const duration = Math.min(simulateMaxMs, Math.max(simulateMinMs, text.length * simulateCharMs));
       this.simulateTimer = window.setTimeout(() => {
         this.speaking = false;
         resolve();
@@ -116,10 +179,10 @@ export class VoiceIO {
       };
 
       const utterance = new SpeechSynthesisUtterance(text);
-      utterance.lang = 'zh-CN';
-      utterance.rate = 1.02;
+      utterance.lang = this.options.lang;
+      utterance.rate = this.options.rate;
       utterance.pitch = 1.04;
-      utterance.volume = 1;
+      utterance.volume = this.options.volume;
       if (this.voice) utterance.voice = this.voice;
 
       utterance.onstart = () => {
@@ -164,7 +227,7 @@ export class VoiceIO {
     return new Promise((resolve) => {
       const recognition = new Recognition();
       this.recognition = recognition;
-      recognition.lang = 'zh-CN';
+      recognition.lang = this.options.lang;
       recognition.interimResults = true;
       recognition.continuous = false;
       recognition.maxAlternatives = 1;

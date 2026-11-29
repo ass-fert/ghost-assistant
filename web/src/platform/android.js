@@ -41,8 +41,8 @@ export function createAndroidPlatform(shell = globalThis.GhostShell) {
       begin: (id) => Boolean(call(shell, 'beginModelImport', false, id)),
       writeChunk: (id, relative, base64, append) =>
         Boolean(call(shell, 'writeModelChunk', false, id, relative, base64, append)),
-      finish: (id) => call(shell, 'finishModelImport', '') || '',
-      path: (id) => call(shell, 'importedModelPath', '') || '',
+      finish: (id) => call(shell, 'finishModelImport', '', id),
+      path: (id) => call(shell, 'importedModelPath', '', id),
       remove: (id) => call(shell, 'deleteImportedModel', undefined, id),
     },
 

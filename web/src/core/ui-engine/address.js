@@ -1,3 +1,5 @@
+import { isOnLike } from './format.js';
+
 /** state://deviceId/field */
 export function parseStateAddress(address) {
   if (typeof address !== 'string' || !address.startsWith('state://')) return null;

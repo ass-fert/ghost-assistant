@@ -11,10 +11,11 @@
  * 具体实现拆分：llm（补全客户端）/ tools（定义与执行）/ rules（规则兜底）/
  * devices（目录与名称解析）/ text（分句与情绪）。
  */
-import { chatCompletion, readLlmConfig } from './llm.mjs';
+import { chatCompletion, maskLlmStatus, normalizeLlmPatch, readStoredLlm } from './llm.mjs';
 import { guessEmotion } from './text.mjs';
 import { executeTool, MAX_TOOL_CALLS, TOOL_DEFINITIONS } from './tools.mjs';
 import { runRules } from './rules.mjs';
+import { isLocalIntent } from './intent.mjs';
 import {
   ROOM_CN,
   deviceLabel,
@@ -26,15 +27,56 @@ import {
 const SEVERITIES = new Set(['info', 'warning', 'critical']);
 
 export class Agent {
-  constructor({ store, llm = undefined, logger = console, maxToolCalls = MAX_TOOL_CALLS } = {}) {
+  constructor({ store, llm = null, astrbot = null, logger = console, maxToolCalls = MAX_TOOL_CALLS } = {}) {
     this.store = store;
     this.logger = logger;
-    this.llm = llm === undefined ? readLlmConfig() : llm || null;
+    this.astrbot = astrbot;
+    // 环境变量 / 组合根注入的是默认值；平板写入的设置优先，null 表示未配置走规则兜底
+    this.envLlm = llm || null;
+    this.llm = readStoredLlm(store) ?? this.envLlm;
     this.maxToolCalls = Math.max(1, Number(maxToolCalls) || MAX_TOOL_CALLS);
   }
 
   get llmEnabled() {
     return Boolean(this.llm?.baseUrl);
+  }
+
+  /** 只读状态：密钥只给尾号，明文永不出服务端。 */
+  llmStatus() {
+    const source = readStoredLlm(this.store) ? 'settings' : this.envLlm ? 'env' : 'none';
+    return maskLlmStatus(this.llm, { source });
+  }
+
+  /** 平板提交配置：校验 → 落 store → 热更新；返回掩码后的状态。 */
+  configureLlm(patch = {}) {
+    const { baseUrl, model, apiKey } = normalizeLlmPatch(patch);
+    this.store.setConfig('llm.base_url', baseUrl);
+    this.store.setConfig('llm.model', model);
+    // 空密钥表示「保持不变」；要清空必须显式传 clearKey
+    if (apiKey) this.store.setConfig('llm.api_key', apiKey);
+    if (patch.clearKey === true) this.store.setConfig('llm.api_key', '');
+    this.llm = readStoredLlm(this.store) ?? this.envLlm;
+    return this.llmStatus();
+  }
+
+  /** 发一条最小请求验证连通性；不写对话历史。 */
+  async testLlm() {
+    if (!this.llmEnabled) return { ok: false, error: '尚未配置模型服务' };
+    const started = Date.now();
+    try {
+      const data = await chatCompletion(this.llm, [
+        { role: 'user', content: '只回复两个字：可用' },
+      ]);
+      const text = String(data?.choices?.[0]?.message?.content ?? '').trim();
+      return { ok: true, latencyMs: Date.now() - started, model: data?.model ?? this.llm.model, reply: text.slice(0, 40) };
+    } catch (error) {
+      return { ok: false, error: String(error.message ?? error), latencyMs: Date.now() - started };
+    }
+  }
+
+  /** AstrBot 是否可接管开放对话（设备/场景仍走本地）。 */
+  get astrbotEnabled() {
+    return Boolean(this.astrbot?.isReady?.());
   }
 
   /**
@@ -55,8 +97,20 @@ export class Agent {
     });
     ctx.send?.({ type: 'dialog_state', state: 'THINKING' });
 
-    let result;
-    if (this.llmEnabled) {
+    let result = null;
+
+    // 开放对话优先交给内置 AstrBot；设备/场景/传感器仍由本地 Agent 保证可控。
+    if (this.astrbotEnabled && !isLocalIntent(utterance)) {
+      try {
+        const reply = await this.astrbot.chat(utterance);
+        const speech = String(reply?.text ?? '').trim();
+        if (speech) result = { speech, emotion: guessEmotion(speech), source: 'astrbot' };
+      } catch (error) {
+        this.logger?.warn?.(`[agent] AstrBot 对话失败，回退本地：${error.message}`);
+      }
+    }
+
+    if (!result && this.llmEnabled) {
       try {
         result = await this.runLlm(utterance, ctx, history);
       } catch (error) {
@@ -68,7 +122,7 @@ export class Agent {
         });
         result = await this.runRules(utterance, ctx);
       }
-    } else {
+    } else if (!result) {
       result = await this.runRules(utterance, ctx);
     }
 
@@ -93,7 +147,7 @@ export class Agent {
       .map((row) => ({ role: row.role, content: String(row.text).slice(0, 2000) }));
   }
 
-  _systemPrompt(ctx) {
+  _systemPrompt(ctx, userText = '') {
     const devices = listDevices(ctx);
     const deviceLines = devices
       .map((device) => {
@@ -105,7 +159,7 @@ export class Agent {
         return `- ${label}（${device.deviceId}，${room || '未分区'}，${state}${value}）`;
       })
       .join('\n');
-    const memories = this.store.searchMemory(this._lastUserText ?? '', 6);
+    const memories = this.store.searchMemory(userText, 6);
     const memoryLines = memories.length
       ? memories.map((row) => `- ${row.text}`).join('\n')
       : '- （暂无长期记忆）';
@@ -126,9 +180,9 @@ export class Agent {
   }
 
   async runLlm(utterance, ctx, history = []) {
-    this._lastUserText = utterance;
+    // 记忆召回需要本轮用户话语：显式传参，不再用实例字段跨 await 传值
     const messages = [
-      { role: 'system', content: this._systemPrompt(ctx) },
+      { role: 'system', content: this._systemPrompt(ctx, utterance) },
       ...history,
       { role: 'user', content: utterance },
     ];
@@ -236,4 +290,5 @@ export class Agent {
 
 export { TOOL_DEFINITIONS, MAX_TOOL_CALLS, TOOL_TIMEOUT_MS } from './tools.mjs';
 export { splitSentences } from './text.mjs';
+export { LLM_CONFIG_KEYS, LLM_DEFAULT_MODEL, maskLlmStatus, normalizeBaseUrl, normalizeLlmPatch } from './llm.mjs';
 export default Agent;

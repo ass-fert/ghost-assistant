@@ -6,7 +6,7 @@
  */
 import { createServer } from 'node:http';
 import { WebSocketServer } from 'ws';
-import { DEFAULT_CATALOG } from '../devices/index.mjs';
+import { DEFAULT_CATALOG, isHighRisk } from '../devices/index.mjs';
 import { createSession } from './session.mjs';
 
 const ROOM_NAMES = { living_room: '客厅', bedroom: '卧室', entry: '玄关' };
@@ -77,6 +77,7 @@ function createHttpHandler(bridge) {
 
 export function createBridge({
   port = 8899,
+  host = '0.0.0.0',
   token = '',
   store = null,
   agent = null,
@@ -85,6 +86,7 @@ export function createBridge({
   if (!token) throw new Error('createBridge 必须显式提供 token（由配置层注入）');
   const bridge = {
     port: Number(port),
+    host: String(host ?? '0.0.0.0'),
     token: String(token),
     store,
     agent,
@@ -107,7 +109,7 @@ export function createBridge({
     bridge.devices.set(item.deviceId, {
       ...item,
       online: true,
-      extra: { name: item.name, riskLevel: item.deviceId.includes('lock') ? 'high' : 'low' },
+      extra: { name: item.name, riskLevel: isHighRisk(item) ? 'high' : 'low' },
     });
   }
 
@@ -135,7 +137,9 @@ export function createBridge({
    * 没有客户端在线时以 503 语义拒绝。
    */
   bridge.sendRpc = (method, params = {}, { timeoutMs = RPC_TIMEOUT_MS } = {}) => {
-    const session = [...bridge.sessions].find((item) => isOpen(item.socket));
+    // 多平板时没有设备身份可区分，退而求其次选「最近接入」的会话，
+    // 至少不会永远落到最早连接、可能已经闲置的那一台。
+    const session = [...bridge.sessions].reverse().find((item) => isOpen(item.socket));
     if (!session) {
       const error = new Error('平板端未连接，无法执行该操作');
       error.code = 'NO_CLIENT';
@@ -211,13 +215,13 @@ export function createBridge({
       };
       http.once('error', onError);
       http.once('listening', onListening);
-      http.listen(bridge.port, '0.0.0.0');
+      http.listen(bridge.port, bridge.host);
     });
 
     bridge.http = http;
     bridge.wss = wss;
-    bridge.log(`ws://0.0.0.0:${bridge.port}/ws`);
-    bridge.log(`http://0.0.0.0:${bridge.port}/api/health`);
+    bridge.log(`ws://${bridge.host}:${bridge.port}/ws`);
+    bridge.log(`http://${bridge.host}:${bridge.port}/api/health`);
     return { port: bridge.port, http, wss };
   };
 

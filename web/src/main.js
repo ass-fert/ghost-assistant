@@ -39,13 +39,43 @@ import { createVoiceWatch } from './app/voice-watch.js';
 import { createAlertsRuntime } from './app/alerts-engine.js';
 import { wireDeviceSync } from './app/device-sync.js';
 import { seedTrustKeys } from './app/trust-keys.js';
+import { createLlmConfig } from './app/llm-config.js';
+import { createLogBuffer } from './core/log-buffer.js';
+import { createKeepAwake } from './app/keep-awake.js';
+import { buildWsUrl } from './core/ws-url.js';
+import {
+  alertOptionsOf,
+  avatarTuningOf,
+  retentionOf,
+  SANDBOX_TIMEOUT_MS,
+  sensorOptionsOf,
+  timingOf,
+  voiceOptionsOf,
+} from './app/runtime-presets.js';
 import { serviceHost } from './shared/host.js';
 
 /* ------------------------------------------------------------------ */
-/* 1. 平台、设置、存储                                                 */
+/* 1. 平台、设置、存储、日志                                           */
 /* ------------------------------------------------------------------ */
 const platform = createPlatform();
 const settings = loadSettings(platform);
+const logs = createLogBuffer({ source: 'app' });
+const keepAwake = createKeepAwake();
+
+// 运行日志要能解释「界面上的异常」：脚本错误与未处理拒绝都进环形缓冲
+window.addEventListener('error', (event) => {
+  logs.error('window', event.message || '脚本错误', {
+    file: event.filename,
+    line: event.lineno,
+    column: event.colno,
+  });
+});
+window.addEventListener('unhandledrejection', (event) => {
+  logs.error('window', '未处理的 Promise 拒绝', {
+    error: String(event.reason?.message ?? event.reason),
+  });
+});
+
 const nativeMode = platform.nativeAvatar()
   || new URLSearchParams(location.search).get('native') === '1';
 
@@ -93,6 +123,7 @@ const avatar = nativeMode
   ? new NativeAvatar(platform)
   : new Avatar({
     modelUrl: settings.modelUrl,
+    tuning: avatarTuningOf(settings),
     onTap: (pos) => {
       client?.send({ type: UPLINK.LIVE2D_TAP, pos });
       avatar.setEmotion('happy');
@@ -136,6 +167,7 @@ function startAvatar() {
 /* ------------------------------------------------------------------ */
 const micButton = document.getElementById('mic');
 const voice = new VoiceIO({
+  options: voiceOptionsOf(settings),
   onState: (state) => store.set({ dialog: state }),
   onPartial: (text) => {
     const input = document.getElementById('ask-input');
@@ -143,11 +175,12 @@ const voice = new VoiceIO({
   },
   onLevel: (level) => {
     micButton?.style.setProperty('--level', String(level));
-    micButton?.classList.toggle('voice-active', level > 0.09);
+    micButton?.classList.toggle('voice-active', level > store.get().settings.micLevelThreshold);
   },
 });
 
 const home = new HomeController({
+  options: sensorOptionsOf(settings),
   onChange: (devices) => store.set({ devices }),
   onPublish: (note, device) => {
     if (device) client?.send(toEntity(device));
@@ -198,15 +231,19 @@ let fallbackTried = false;
 let handleDownlink = () => {};
 
 client = new BridgeClient({
-  getUrl: () => store.get().settings.wsUrl,
+  getUrl: () => buildWsUrl(store.get().settings),
+  timing: timingOf(settings),
   onStatus: (status) => {
     const was = store.get().connection;
     store.set({ connection: status });
     if (status === 'online') {
       home.publishAll(client);
       client.send(home.sensorPayload());
+      logs.info('ws', '已连接服务端');
+      llm.refresh().catch(() => {});
       if (was !== 'online') ui.toast('已连接 AstrBot');
     } else if (status === 'offline' && was === 'online') {
+      logs.warn('ws', '连接中断，等待重连');
       ui.toast('连接中断，正在重连', 'warn');
       store.set({ dialog: DIALOG.IDLE });
     }
@@ -218,15 +255,25 @@ client = new BridgeClient({
       setTimeout(() => client.reconnectNow(), 800);
     }
   },
-  onEvent: (message) => handleDownlink(message),
-  onLog: (message) => console.info('[ws]', message),
+  onEvent: (message) => {
+    // LLM 配置响应先由 llm-config 按 requestId 认领，其余交下行分发
+    if (llm.handle(message)) return;
+    handleDownlink(message);
+  },
+  onLog: (message) => {
+    logs.info('ws', message);
+    console.info('[ws]', message);
+  },
 });
+
+const llm = createLlmConfig({ client });
 
 /* ------------------------------------------------------------------ */
 /* 5. 插件与市场                                                       */
 /* ------------------------------------------------------------------ */
 const plugins = new PluginManager({
   db,
+  sandboxTimeoutMs: SANDBOX_TIMEOUT_MS,
   getDevice: (id) => home.get(id),
   listDevices: () => home.list(),
   applyDeviceCommand: (deviceId, cmd, meta) => home.applyRemote({ deviceId, cmd, ...meta }),
@@ -235,7 +282,16 @@ const plugins = new PluginManager({
     store.set({ alerts: [...store.get().alerts, alert] });
     ui.toast(alert.msg, 'warn', 4200);
   },
-  onEvent: (event) => console.info('[plugins]', event.type, event.id ?? ''),
+  onEvent: (event) => {
+    const line = `插件事件 ${event.type}${event.id ? ` · ${event.id}` : ''}`;
+    if (event.type === 'error') logs.error('plugin', line, event);
+    else logs.info('plugin', line);
+    console.info('[plugins]', event.type, event.id ?? '');
+    // 安装 / 启停 / 卸载都会影响面板栏，交给 host 重新解析（自带与下载共用一栏）
+    if (['installed', 'uninstalled', 'updated'].includes(event.type)) {
+      ui?.panels?.refresh?.().catch?.(() => {});
+    }
+  },
   toast: (message) => ui.toast(message, 'warn', 5000),
 });
 await plugins.init();
@@ -263,11 +319,13 @@ const actions = createActions({
   toast,
   platform,
   chat,
+  db,
   voiceWatch,
   onModelChanged: () => ui.refreshModels(),
+  onSettingsApplied: (next) => applyRuntimeSettings(next),
 });
 
-const ui = createUI({ store, home, actions, toast, dialog, platform });
+const ui = createUI({ store, home, actions, toast, dialog, platform, llm, logs, voice, plugins, db });
 
 const speech = createSpeechQueue({
   store,
@@ -277,10 +335,23 @@ const speech = createSpeechQueue({
   onIdle: () => voiceWatch.resume(),
 });
 
+/**
+ * 设置变化的运行时接线：所有模块的 configure 都摆在这里。
+ * 数值含义由 app/runtime-presets.js 统一解释，UI 只负责写入设置。
+ */
+function applyRuntimeSettings(next) {
+  client?.configure?.(timingOf(next));
+  avatar?.configure?.(avatarTuningOf(next));
+  voice?.configure?.(voiceOptionsOf(next));
+  home?.configure?.(sensorOptionsOf(next));
+  alertsRuntime?.configure?.(alertOptionsOf());
+  keepAwake.configure(Boolean(next.keepAwake));
+}
+
 /* ------------------------------------------------------------------ */
 /* 7. 告警与持久化                                                     */
 /* ------------------------------------------------------------------ */
-const { alerts } = createAlertsRuntime({
+const alertsRuntime = createAlertsRuntime({
   store,
   db,
   home,
@@ -289,7 +360,9 @@ const { alerts } = createAlertsRuntime({
   avatar,
   chat,
   savedRules,
+  options: alertOptionsOf(settings),
 });
+const { alerts } = alertsRuntime;
 
 wireDeviceSync({ store, db, alerts, onChange: () => ui.update() });
 
@@ -304,6 +377,7 @@ const consoleUi = createConsole({
   alerts,
   ui,
   actions,
+  panels: ui.panels,
 });
 
 const adminRpc = createAdminRpc({
@@ -333,15 +407,18 @@ handleDownlink = createDownlinkHandler({
 /* ------------------------------------------------------------------ */
 /* 9. 启动                                                            */
 /* ------------------------------------------------------------------ */
-document.querySelector('#console-btn')?.addEventListener('click', () => consoleUi.open('history'));
-actions.openConsole = (tab) => consoleUi.open(tab);
+// 控制台入口固定在面板栏底部；打开时清掉未读告警角标
+actions.openConsole = (tab) => {
+  ui.panels.markConsoleSeen();
+  consoleUi.open(tab);
+};
 
 actions.applySettings();
 
 /* 原生 VAD 回调：说话开始 → 释放麦克风并进入 ASR；电平用于麦克风动画 */
 platform.onVoiceLevel((level) => {
   micButton?.style.setProperty('--level', String(level));
-  micButton?.classList.toggle('voice-active', Number(level) > 0.09);
+  micButton?.classList.toggle('voice-active', Number(level) > store.get().settings.micLevelThreshold);
 });
 
 platform.onVoiceEvent((type) => {
@@ -377,7 +454,14 @@ if (nativeMode && store.get().settings.modelId !== DEFAULT_MODEL_ID) {
 setTimeout(startAvatar, 60);
 setTimeout(() => client.start(), 400);
 
-/* 启动时按保留策略清理一次旧数据 */
-db.prune({ rawDays: 30, aggregateDays: 365 }).catch(() => {});
+/* 启动时按保留预设清理一次旧数据（“不自动清理”时跳过） */
+const bootSettings = store.get().settings;
+const bootRetention = retentionOf(bootSettings);
+if (bootRetention.pruneOnStart) {
+  db.prune({
+    rawDays: bootRetention.rawDays,
+    aggregateDays: bootRetention.aggregateDays,
+  }).catch(() => {});
+}
 
-window.__app = { store, home, avatar, client, voice, ui, actions, db, alerts, plugins, market, consoleUi };
+window.__app = { store, home, avatar, client, voice, ui, actions, db, alerts, plugins, market, consoleUi, llm, logs };

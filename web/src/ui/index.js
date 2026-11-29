@@ -1,14 +1,28 @@
 /**
  * 首页壳层：顶栏时钟/连接状态、底部输入与字幕、设置入口、插件示例面板。
- * 设备面板、设置弹层、确认框、toast 都是独立模块，这里只做组合与事件绑定。
+ *
+ * 右侧不再直接挂设备面板，而是交给 panel-host：
+ * 舞台 / 顶栏 / 左下对话属于全局层，面板切换只替换右列内容。
  */
 import { fmtClock } from '../shared/dom.js';
-import { createDevicePanel } from './device-panel.js';
+import { createPanelHost } from './panel-host.js';
 import { createPluginDemo } from './plugin-demo.js';
-import { createSettingsSheet } from './settings-sheet.js';
+import { createSettingsSheet } from './settings/index.js';
 import { createTranscript } from './transcript.js';
 
-export function createUI({ store, home, actions, toast, dialog, platform }) {
+export function createUI({
+  store,
+  home,
+  actions,
+  toast,
+  dialog,
+  platform,
+  llm = null,
+  logs = null,
+  voice = null,
+  plugins = null,
+  db = null,
+}) {
   const els = {
     clock: document.getElementById('clock'),
     greeting: document.getElementById('greeting'),
@@ -21,9 +35,17 @@ export function createUI({ store, home, actions, toast, dialog, platform }) {
     suggestions: document.getElementById('suggestions'),
   };
 
-  const devices = createDevicePanel({ store, home });
+  const panels = createPanelHost({
+    store,
+    home,
+    actions,
+    toast,
+    plugins,
+    db,
+    openConsole: (tab) => actions.openConsole?.(tab),
+  });
   const transcript = createTranscript({ store });
-  const sheet = createSettingsSheet({ store, home, actions, toast, platform });
+  const sheet = createSettingsSheet({ store, home, actions, toast, platform, dialog, llm, logs, voice });
   const pluginDemo = createPluginDemo({ home, toast });
 
   /* ---------------- 顶栏 ---------------- */
@@ -83,46 +105,47 @@ export function createUI({ store, home, actions, toast, dialog, platform }) {
     actions.submitText(button.dataset.say);
   });
 
-  els.settingsBtn.addEventListener('click', () => {
-    sheet.render();
-    sheet.open();
-  });
+  els.settingsBtn.addEventListener('click', () => sheet.open());
 
   window.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape') return;
     if (dialog.open) dialog.settle(false);
     else if (pluginDemo.isOpen) pluginDemo.close();
-    else if (sheet.isOpen) sheet.close();
+    else if (sheet.isOpen && !sheet.handleEscape()) sheet.close();
   });
 
   /* ---------------- 订阅 ---------------- */
   store.subscribe(() => {
     syncConnection();
-    devices.sync();
+    panels.update();
     transcript.sync();
     syncSuggestions();
     syncDialog();
     if (sheet.isOpen) {
-      // 保持设置弹层内容同步（开关状态由本地先行更新，这里只同步连接状态）
+      // 设置页打开时只同步连接状态，不重渲染（避免打断滑杆与输入）
       const status = document.getElementById('conn-text');
       if (status) {
         const { connection } = store.get();
-        status.textContent = { online: '已连接', connecting: '连接中…', offline: '未连接' }[connection];
-        document.getElementById('conn-dot')?.classList.toggle('ok', connection === 'online');
+        status.textContent = { online: '已连接', connecting: '连接中', offline: '未连接' }[connection];
+        status.classList.toggle('ok', connection === 'online');
+        status.classList.toggle('wait', connection === 'connecting');
       }
     }
   });
 
-  devices.build();
-  devices.buildScenes();
-  devices.sync();
+  transcript.sync();
   sheet.render();
+  panels.init().catch((error) => {
+    console.error('[panels] 初始化失败', error);
+    toast('面板加载失败，可在控制台重试', 'warn', 5000);
+  });
 
   return {
     toast,
     requestConfirm: dialog.request,
     openPlugin: pluginDemo.open,
-    update: () => devices.sync(),
+    panels,
+    update: () => panels.update(),
     refreshModels: sheet.refreshModels,
   };
 }

@@ -43,12 +43,14 @@ const ALLOWED = {
   'server:kernel': [],
   'server:store': ['server:kernel'],
   'server:agent': ['server:devices', 'server:kernel'],
+  'server:astrbot': ['server:kernel'],
   'server:bridge': ['server:devices', 'server:agent', 'server:kernel'],
   'server:admin': ['server:store', 'server:bridge', 'server:kernel'],
   'server:market': ['server:store', 'server:kernel'],
   'server:app': [
     'server:store',
     'server:agent',
+    'server:astrbot',
     'server:bridge',
     'server:admin',
     'server:market',
@@ -66,9 +68,12 @@ const PRIVATE_DIRS = [
   { dir: 'web/src/core/alerts', entry: 'web/src/core/alerts.js' },
   { dir: 'web/src/core/ui-engine', entry: 'web/src/core/ui-engine.js' },
   { dir: 'web/src/pages/console', entry: 'web/src/pages/console/index.js' },
+  { dir: 'web/src/ui/settings', entry: 'web/src/ui/settings/index.js' },
+  { dir: 'web/src/ui/panels', entry: 'web/src/ui/panels/index.js' },
   { dir: 'server/devices', entry: 'server/devices/index.mjs' },
   { dir: 'server/store', entry: 'server/store/index.mjs' },
   { dir: 'server/agent', entry: 'server/agent/index.mjs' },
+  { dir: 'server/astrbot', entry: 'server/astrbot/index.mjs' },
   { dir: 'server/bridge', entry: 'server/bridge/index.mjs' },
   { dir: 'server/admin', entry: 'server/admin/index.mjs' },
   { dir: 'server/market', entry: 'server/market/index.mjs' },
@@ -79,6 +84,7 @@ const PRIVATE_DIRS = [
 const FORBIDDEN_TARGETS = new Set([
   'web/src/main.js',
   'server/start.mjs',
+  'server/android-main.mjs',
   'server/selftest.mjs',
   'server/store.mjs',
   'server/agent.mjs',
@@ -101,11 +107,13 @@ function contextOf(relPath) {
     const top = relPath.slice('web/src/'.length).split('/')[0];
     return `web:${top}`;
   }
-  if (relPath === 'server/start.mjs' || relPath === 'server/selftest.mjs') return 'server:entry';
+  if (relPath === 'server/start.mjs' || relPath === 'server/selftest.mjs' || relPath === 'server/android-main.mjs') {
+    return 'server:entry';
+  }
   if (relPath === 'server/app.mjs' || relPath === 'server/config.mjs') return 'server:app';
   if (relPath.startsWith('server/')) {
     const top = relPath.slice('server/'.length).split('/')[0];
-    if (['devices', 'kernel', 'store', 'agent', 'bridge', 'admin', 'market'].includes(top)) return `server:${top}`;
+    if (['devices', 'kernel', 'store', 'agent', 'astrbot', 'bridge', 'admin', 'market'].includes(top)) return `server:${top}`;
   }
   return 'other';
 }

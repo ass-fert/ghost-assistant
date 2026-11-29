@@ -49,7 +49,7 @@ export function listDevices(ctx) {
       ...device,
       extra: {
         name: device.extra?.name ?? device.name ?? fallback.name ?? device.deviceId,
-        riskLevel: device.extra?.riskLevel ?? (String(device.deviceId).includes('lock') ? 'high' : 'low'),
+        riskLevel: device.extra?.riskLevel ?? (isHighRisk({ deviceId: device.deviceId, extra: device.extra }) ? 'high' : 'low'),
         ...(device.extra ?? {}),
       },
     };

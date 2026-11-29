@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>v0.5 面板 + 右栏 · 1280×800</title>
+<style>
+  :root {
+    --ink: #17161e;
+    --ink-2: rgba(23, 22, 30, 0.62);
+    --ink-3: rgba(23, 22, 30, 0.42);
+    --accent: #7a5af8;
+    --line: rgba(23, 22, 30, 0.08);
+    --surface: rgba(255, 255, 255, 0.64);
+    --surface-strong: rgba(255, 255, 255, 0.88);
+    --shadow: 0 22px 60px -24px rgba(49, 33, 99, 0.28), 0 2px 8px rgba(49, 33, 99, 0.04);
+  }
+  * { box-sizing: border-box; }
+  html, body { width: 1280px; height: 800px; margin: 0; overflow: hidden; }
+  body {
+    font-family: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+    color: var(--ink);
+    background: #f6f4fb;
+    -webkit-font-smoothing: antialiased;
+    user-select: none;
+  }
+  .backdrop {
+    position: fixed; inset: 0; z-index: 0;
+    background:
+      radial-gradient(120% 90% at 16% 6%, #ffffff 0%, rgba(255,255,255,0) 52%),
+      radial-gradient(80% 80% at 74% 18%, #f1ebff 0%, rgba(241,235,255,0) 62%),
+      radial-gradient(70% 70% at 88% 88%, #e8f0ff 0%, rgba(232,240,255,0) 60%),
+      linear-gradient(158deg, #faf9fd 0%, #f4f2fa 46%, #efebf8 100%);
+  }
+  .glow { position: absolute; border-radius: 50%; filter: blur(90px); opacity: .55; }
+  .glow-a { width: 620px; height: 620px; left: -150px; top: -200px; background: radial-gradient(circle, #e6dbff 0%, rgba(230,219,255,0) 70%); }
+  .glow-b { width: 520px; height: 520px; right: 120px; bottom: -220px; background: radial-gradient(circle, #dce8ff 0%, rgba(220,232,255,0) 70%); }
+
+  /* ---------- 全局层：顶栏 ---------- */
+  .topbar {
+    position: fixed; top: 0; left: 0; right: 0; z-index: 20;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 24px 30px 0 32px; pointer-events: none;
+  }
+  .clock-block { display: flex; align-items: baseline; gap: 10px; }
+  #clock { font-size: 15px; font-weight: 700; letter-spacing: .01em; font-variant-numeric: tabular-nums; }
+  .greeting { font-size: 12.5px; color: var(--ink-3); }
+  .topbar-actions { display: flex; align-items: center; gap: 10px; margin-right: 76px; }
+  .conn {
+    display: inline-flex; align-items: center; gap: 7px;
+    height: 34px; padding: 0 13px; border-radius: 999px;
+    border: 1px solid rgba(255,255,255,.8);
+    background: var(--surface);
+    font-size: 11.5px; color: var(--ink-2);
+    box-shadow: 0 6px 20px -10px rgba(49,33,99,.22);
+    backdrop-filter: blur(20px);
+  }
+  .conn-dot { width: 7px; height: 7px; border-radius: 50%; background: #2fae7d; box-shadow: 0 0 0 3px rgba(47,174,125,.12); }
+  .icon-btn {
+    width: 34px; height: 34px; display: grid; place-items: center;
+    border-radius: 12px; border: 1px solid rgba(255,255,255,.8);
+    background: var(--surface); color: var(--ink-2);
+    box-shadow: 0 6px 20px -10px rgba(49,33,99,.22);
+  }
+
+  /* ---------- 全局层：舞台 ---------- */
+  .stage { position: fixed; top: 0; left: 0; width: 850px; height: 800px; z-index: 1; }
+  .figure { position: absolute; left: 600px; bottom: 132px; transform: translateX(-50%); width: 360px; height: 520px; }
+  .stage-note {
+    position: absolute; left: 600px; bottom: 96px; transform: translateX(-50%);
+    font-size: 10.5px; letter-spacing: .18em; color: rgba(23,22,30,.26);
+  }
+
+  /* ---------- 全局层：对话（原位置：左下） ---------- */
+  .dock { position: fixed; left: 32px; bottom: 76px; width: 520px; z-index: 16; }
+  .msg { font-size: 13.5px; line-height: 1.6; color: rgba(23,22,30,.78); padding-left: 14px; position: relative; margin: 0 0 12px; text-shadow: 0 1px 0 rgba(255,255,255,.6); }
+  .msg::before { content: ""; position: absolute; left: 2px; top: 5px; width: 3px; height: calc(100% - 10px); border-radius: 3px; background: linear-gradient(to bottom, rgba(122,90,248,.7), rgba(122,90,248,.08)); }
+  .msg b { color: var(--ink); font-weight: 600; }
+  .ask {
+    display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 19px;
+    background: var(--surface-strong); border: 1px solid rgba(255,255,255,.9);
+    box-shadow: 0 18px 40px -20px rgba(49,33,99,.45);
+  }
+  .ask .round { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; border: none; background: transparent; color: var(--ink-2); }
+  .ask input { flex: 1; min-width: 0; height: 40px; border: none; background: transparent; font-size: 13.5px; color: var(--ink); outline: none; }
+  .ask .send { width: 36px; height: 36px; border-radius: 50%; border: none; background: #17161e; color: #fff; display: grid; place-items: center; }
+
+  /* ---------- 面板层：右列全高 ---------- */
+  .panel {
+    position: fixed; top: 84px; right: 78px; bottom: 74px; width: 352px; z-index: 15;
+    display: flex; flex-direction: column; overflow: hidden;
+    border-radius: 26px; background: var(--surface);
+    border: 1px solid rgba(255,255,255,.74);
+    backdrop-filter: blur(30px) saturate(1.35);
+    box-shadow: var(--shadow);
+  }
+  .panel-region { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 20px 16px 14px; }
+  .panel-head { display: flex; align-items: flex-start; justify-content: space-between; padding: 2px 4px 10px; }
+  .panel-head h1 { margin: 0; font-size: 20px; font-weight: 650; letter-spacing: -.01em; }
+  .panel-sub { margin: 5px 0 0; font-size: 11.5px; color: var(--ink-3); }
+  .panel-count { font-size: 11px; color: var(--ink-3); padding-top: 6px; }
+  .device-list { flex: 1; min-height: 0; overflow: hidden; margin: 0 -3px; padding: 0 3px; }
+  .group-label { margin: 9px 4px 4px; font-size: 10.5px; letter-spacing: .16em; color: var(--ink-3); }
+  .device { border-radius: 15px; padding: 6px 9px; }
+  .device + .device { margin-top: 1px; }
+  .device-row { display: flex; align-items: center; gap: 10px; min-height: 34px; }
+  .device-icon { flex: none; width: 17px; height: 17px; color: rgba(122,90,248,.8); display: grid; place-items: center; }
+  .device.off .device-icon { color: rgba(23,22,30,.3); }
+  .device-text { flex: 1; min-width: 0; }
+  .device-name { display: block; font-size: 13.5px; font-weight: 500; white-space: nowrap; }
+  .device-meta { display: block; margin-top: 2px; font-size: 11px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+  .device.off .device-name { color: var(--ink-2); }
+  .switch { flex: none; width: 42px; height: 25px; border-radius: 999px; background: rgba(23,22,30,.13); position: relative; }
+  .switch.on { background: linear-gradient(135deg, #8b6cff, #6f4df6); }
+  .switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 19px; height: 19px; border-radius: 50%; background: #fff; box-shadow: 0 2px 6px rgba(23,22,30,.22); }
+  .switch.on::after { left: 20px; }
+  .slider-row { display: flex; align-items: center; gap: 10px; margin: 4px 2px 3px; padding-left: 27px; }
+  .range { flex: 1; height: 3px; border-radius: 999px; background: linear-gradient(to right, var(--accent) 0%, var(--accent) var(--p), rgba(23,22,30,.12) var(--p), rgba(23,22,30,.12) 100%); position: relative; }
+  .range::after { content: ""; position: absolute; top: 50%; left: var(--p); width: 13px; height: 13px; border-radius: 50%; background: #fff; transform: translate(-50%, -50%); box-shadow: 0 2px 6px rgba(23,22,30,.18); }
+  .slider-value { width: 38px; text-align: right; font-size: 10.5px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+  .scene-row { display: flex; gap: 6px; padding-top: 12px; margin-top: 8px; border-top: 1px solid var(--line); }
+  .scene-row button { flex: 1; height: 34px; border-radius: 11px; border: 1px solid rgba(23,22,30,.07); background: rgba(255,255,255,.55); color: var(--ink-2); font-size: 11.5px; }
+
+  /* ---------- 导航层：右栏 ---------- */
+  .rail {
+    position: fixed; top: 0; right: 0; bottom: 54px; width: 60px; z-index: 30;
+    display: flex; flex-direction: column; align-items: center; gap: 6px;
+    padding: 92px 0 18px;
+    background: rgba(255,255,255,.5);
+    border-left: 1px solid rgba(255,255,255,.7);
+    backdrop-filter: blur(24px);
+  }
+  .rail-item {
+    width: 46px; height: 54px; border-radius: 15px; border: none; background: transparent;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+    color: var(--ink-2); position: relative;
+  }
+  .rail-item span { font-size: 10px; letter-spacing: .02em; }
+  .rail-item.active { background: linear-gradient(150deg, #8b6cff, #6f4df6); color: #fff; box-shadow: 0 10px 18px -10px rgba(111,77,246,.7); }
+  .rail-item.active span { color: #fff; }
+  .rail-divider { width: 26px; height: 1px; background: rgba(23,22,30,.08); margin: 6px 0; }
+  .rail-spacer { flex: 1; }
+  .rail-badge { position: absolute; top: 6px; right: 7px; min-width: 14px; height: 14px; border-radius: 7px; background: #e5484d; color: #fff; font-size: 9px; display: grid; place-items: center; padding: 0 3px; }
+
+  /* ---------- 注释 ---------- */
+  .caption {
+    position: fixed; left: 0; right: 0; bottom: 0; height: 54px; z-index: 60;
+    display: flex; align-items: center; gap: 22px; padding: 0 28px;
+    background: #17161e; color: rgba(255,255,255,.86); font-size: 11.5px;
+  }
+  .caption b { color: #c9b8ff; font-weight: 600; margin-right: 6px; }
+  .caption .title { font-size: 12.5px; color: #fff; font-weight: 600; margin-right: 6px; }
+  .caption .sep { width: 1px; height: 18px; background: rgba(255,255,255,.16); }
+</style>
+</head>
+<body>
+  <div class="backdrop"><span class="glow glow-a"></span><span class="glow glow-b"></span></div>
+
+  <div class="stage">
+    <svg class="figure" viewBox="0 0 360 520" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <ellipse cx="180" cy="500" rx="112" ry="13" fill="rgba(60,40,110,.10)"/>
+      <!-- ears -->
+      <circle cx="112" cy="102" r="30" fill="#f6e4d6"/><circle cx="248" cy="102" r="30" fill="#f6e4d6"/>
+      <circle cx="112" cy="102" r="16" fill="#f0d2c2"/><circle cx="248" cy="102" r="16" fill="#f0d2c2"/>
+      <!-- legs -->
+      <rect x="150" y="396" width="24" height="86" rx="12" fill="#f3dfd1"/>
+      <rect x="186" y="396" width="24" height="86" rx="12" fill="#f3dfd1"/>
+      <ellipse cx="162" cy="484" rx="19" ry="9" fill="#ead0bf"/><ellipse cx="198" cy="484" rx="19" ry="9" fill="#ead0bf"/>
+      <!-- neck / torso -->
+      <rect x="160" y="232" width="40" height="88" rx="16" fill="#f6e3d6"/>
+      <!-- arms -->
+      <rect x="106" y="292" width="26" height="96" rx="13" fill="#f7e7da" transform="rotate(9 119 340)"/>
+      <rect x="228" y="292" width="26" height="96" rx="13" fill="#f7e7da" transform="rotate(-9 241 340)"/>
+      <!-- dress -->
+      <path d="M132 300 Q180 282 228 300 L246 406 Q180 428 114 406 Z" fill="#e6dbff"/>
+      <path d="M148 306 Q180 294 212 306 L222 392 Q180 410 138 392 Z" fill="#f2ecff"/>
+      <!-- head -->
+      <ellipse cx="180" cy="172" rx="88" ry="84" fill="#f9e9dd"/>
+      <!-- hair -->
+      <path d="M94 168 Q96 82 180 78 Q264 82 266 168 Q248 120 216 110 Q180 100 144 110 Q112 120 94 168 Z" fill="#e4cbb7"/>
+      <path d="M98 150 Q108 96 180 92 Q252 96 262 150 Q238 116 180 112 Q122 116 98 150 Z" fill="#f0ddce"/>
+      <!-- eyes -->
+      <ellipse cx="154" cy="174" rx="7" ry="9" fill="#443a63"/><ellipse cx="206" cy="174" rx="7" ry="9" fill="#443a63"/>
+      <circle cx="156.5" cy="170.5" r="2.6" fill="#fff"/><circle cx="208.5" cy="170.5" r="2.6" fill="#fff"/>
+      <!-- blush + mouth -->
+      <ellipse cx="132" cy="196" rx="13" ry="7" fill="rgba(255,150,160,.30)"/>
+      <ellipse cx="228" cy="196" rx="13" ry="7" fill="rgba(255,150,160,.30)"/>
+      <path d="M172 204 Q180 212 188 204" stroke="#c98f86" stroke-width="2.4" stroke-linecap="round"/>
+    </svg>
+    <div class="stage-note">角色区（示意）</div>
+  </div>
+
+  <header class="topbar">
+    <div class="clock-block"><time id="clock">23:42</time><span class="greeting">晚上好</span></div>
+    <div class="topbar-actions">
+      <button class="conn"><span class="conn-dot"></span>已连接</button>
+      <button class="icon-btn" aria-label="设置">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="12" cy="12" r="3.1"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 8.9 19.3a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.54 15a1.7 1.7 0 0 0-1.56-1.03H2.9a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.55 8.9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 8.9 4.54h.08A1.7 1.7 0 0 0 10 2.98V2.9a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1.03 1.56 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 8.9v.08A1.7 1.7 0 0 0 21 10h.09a2 2 0 1 1 0 4H21a1.7 1.7 0 0 0-1.6 1.03Z"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <div class="dock">
+    <p class="msg">客厅主灯已打开，亮度 <b>80%</b>。现在 22°，需要我调低一点吗？</p>
+    <form class="ask">
+      <button class="round" aria-label="语音输入">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg>
+      </button>
+      <input value="" placeholder="和我说点什么…" />
+      <button class="send" aria-label="发送">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/></svg>
+      </button>
+    </form>
+  </div>
+
+  <aside class="panel">
+    <div class="panel-region">
+      <div class="panel-head">
+        <div><h1>家</h1><p class="panel-sub">客厅 · 24.6°C · 湿度 51%</p></div>
+        <span class="panel-count">6 个设备</span>
+      </div>
+      <div class="device-list">
+        <p class="group-label">客厅</p>
+        <div class="device">
+          <div class="device-row">
+            <span class="device-icon"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M9.2 18h5.6M10.2 21h3.6M12 3a6 6 0 0 0-3.4 10.9c.5.4.9 1.1.9 1.9h5c0-.8.4-1.5.9-1.9A6 6 0 0 0 12 3Z"/></svg></span>
+            <div class="device-text"><span class="device-name">客厅主灯</span><span class="device-meta">亮度 80%</span></div>
+            <span class="switch on"></span>
+          </div>
+          <div class="slider-row"><span class="range" style="--p:80%"></span><span class="slider-value">80%</span></div>
+        </div>
+        <div class="device">
+          <div class="device-row">
+            <span class="device-icon"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M12 3.2v17.6M4.4 7.6l15.2 8.8M19.6 7.6 4.4 16.4M9 4.8l3 2 3-2M3.4 11.4l3.4.6-.8 3.4M20.6 11.4l-3.4.6.8 3.4M9 19.2l3-2 3 2"/></svg></span>
+            <div class="device-text"><span class="device-name">客厅空调</span><span class="device-meta">制冷 · 22°</span></div>
+            <span class="switch on"></span>
+          </div>
+          <div class="slider-row"><span class="range" style="--p:60%"></span><span class="slider-value">22°</span></div>
+        </div>
+        <div class="device">
+          <div class="device-row">
+            <span class="device-icon"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 4h16M5.5 4v16M18.5 4v16M9 7h6M9 11h6M9 15h6"/></svg></span>
+            <div class="device-text"><span class="device-name">客厅窗帘</span><span class="device-meta">开到 60%</span></div>
+            <span class="switch on"></span>
+          </div>
+          <div class="slider-row"><span class="range" style="--p:60%"></span><span class="slider-value">60%</span></div>
+        </div>
+        <div class="device off">
+          <div class="device-row">
+            <span class="device-icon"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M12 3.4c2.9 3.5 5.2 6.2 5.2 9.2a5.2 5.2 0 1 1-10.4 0c0-3 2.3-5.7 5.2-9.2Z"/></svg></span>
+            <div class="device-text"><span class="device-name">加湿器</span><span class="device-meta">已关闭</span></div>
+            <span class="switch"></span>
+          </div>
+        </div>
+        <p class="group-label">卧室</p>
+        <div class="device off">
+          <div class="device-row">
+            <span class="device-icon"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M9.2 18h5.6M10.2 21h3.6M12 3a6 6 0 0 0-3.4 10.9c.5.4.9 1.1.9 1.9h5c0-.8.4-1.5.9-1.9A6 6 0 0 0 12 3Z"/></svg></span>
+            <div class="device-text"><span class="device-name">床头灯</span><span class="device-meta">已关闭</span></div>
+            <span class="switch"></span>
+          </div>
+        </div>
+        <p class="group-label">玄关</p>
+        <div class="device off">
+          <div class="device-row">
+            <span class="device-icon"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="5" y="10.2" width="14" height="9.6" rx="2.4"/><path d="M8.6 10.2V7.6a3.4 3.4 0 0 1 6.8 0v2.6M12 14v2.2"/></svg></span>
+            <div class="device-text"><span class="device-name">玄关门锁</span><span class="device-meta">已上锁</span></div>
+            <span class="switch"></span>
+          </div>
+        </div>
+      </div>
+      <div class="scene-row">
+        <button>回家</button><button>观影</button><button>睡眠</button><button>离家</button>
+      </div>
+    </div>
+  </aside>
+
+  <nav class="rail" aria-label="面板">
+    <button class="rail-item active">
+      <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10.4 12 4l8 6.4V20a1 1 0 0 1-1 1h-4.6v-6h-4.8v6H5a1 1 0 0 1-1-1Z"/></svg>
+      <span>家</span>
+    </button>
+    <button class="rail-item">
+      <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.6 14 9l5.4 2-5.4 2-2 5.4L10 13l-5.4-2L10 9Z"/><path d="M18.5 16.4l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8Z"/></svg>
+      <span>场景</span>
+    </button>
+    <button class="rail-item">
+      <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3 5.6 13.2h5.2L10.4 21l7.4-10.2h-5.2Z"/></svg>
+      <span>能耗</span>
+    </button>
+    <button class="rail-item">
+      <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.4 5 6v5.2c0 4.3 2.9 7.6 7 9.4 4.1-1.8 7-5.1 7-9.4V6Z"/><path d="m9.4 12 1.9 1.9 3.4-3.6"/></svg>
+      <span>安防</span>
+    </button>
+    <div class="rail-divider"></div>
+    <button class="rail-item">
+      <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="6" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="18" cy="12" r="1.4" fill="currentColor" stroke="none"/></svg>
+      <span>更多</span>
+    </button>
+    <div class="rail-spacer"></div>
+    <button class="rail-item">
+      <span class="rail-badge">2</span>
+      <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="4" y="4" width="6.5" height="6.5" rx="2"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="2"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="2"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="2"/></svg>
+      <span>控制台</span>
+    </button>
+  </nav>
+
+  <div class="caption">
+    <span class="title">v0.5 布局建议 · 1280×800</span>
+    <span class="sep"></span>
+    <span><b>① 对话复位</b>回到左下角，不随面板切换</span>
+    <span class="sep"></span>
+    <span><b>② 面板层</b>右列 352 全高 · 家（自带）/ 场景 / 下载面板</span>
+    <span class="sep"></span>
+    <span><b>③ 导航层</b>宽 60 · 常驻，自带在前，下载分组</span>
+  </div>
+</body>
+</html>

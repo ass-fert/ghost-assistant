@@ -9,11 +9,23 @@ export const COOKIE_NAME = 'ghost_admin';
 export const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const LOGIN_FAIL_LIMIT = 5;
 const LOCK_MS = 5 * 60 * 1000;
+/** Basic 认证会为每次 /api/csrf 签发一条会话：只保留最近 50 条，避免只增不删。 */
+const MAX_TRACKED_SESSIONS = 50;
 
 export function createAuth({ store, logLine = () => {} }) {
   const csrfSecret = String(store.getConfig('admin.csrf_secret', randomBytes(32).toString('hex')));
   const locks = new Map(); // ip -> { count, lockedUntil }
   const issuedSessions = new Map(); // token -> expiresAt
+
+  function pruneSessions(at = now()) {
+    for (const [token, expiresAt] of issuedSessions) {
+      if (expiresAt <= at) issuedSessions.delete(token);
+    }
+    while (issuedSessions.size > MAX_TRACKED_SESSIONS) {
+      const oldest = issuedSessions.keys().next().value;
+      issuedSessions.delete(oldest);
+    }
+  }
 
   const csrfFor = (token) => createHmac('sha256', csrfSecret).update(String(token)).digest('hex');
 
@@ -62,6 +74,7 @@ export function createAuth({ store, logLine = () => {} }) {
       const session = store.getSession(token);
       if (session) {
         issuedSessions.set(session.token, session.expires_at);
+        pruneSessions();
         return { kind: 'session', token: session.token };
       }
     }
@@ -87,6 +100,7 @@ export function createAuth({ store, logLine = () => {} }) {
   function issueSession(req, res) {
     const session = store.createSession(null, { ttlMs: SESSION_TTL_MS });
     issuedSessions.set(session.token, session.expires_at);
+    pruneSessions();
     const cookie = `${COOKIE_NAME}=${encodeURIComponent(session.token)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${Math.floor(
       SESSION_TTL_MS / 1000,
     )}`;
@@ -98,7 +112,8 @@ export function createAuth({ store, logLine = () => {} }) {
     const header = String(req.headers['x-ghost-csrf'] ?? '');
     if (!header) return false;
     if (auth.kind === 'session') return safeEqual(header, csrfFor(auth.token));
-    // Basic 显式认证（非浏览器环境）：校验任一已签发会话的 CSRF。
+    // Basic 显式认证（非浏览器环境）：校验任一仍有效、且被追踪的会话 CSRF。
+    pruneSessions();
     for (const [token, expiresAt] of issuedSessions) {
       if (expiresAt > now() && safeEqual(header, csrfFor(token))) return true;
     }

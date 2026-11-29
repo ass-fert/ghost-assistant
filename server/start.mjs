@@ -52,6 +52,25 @@ async function main() {
   console.log(`  插件市场        : http://${ip}:${config.marketPort}/market/list`);
   console.log(`  健康检查        : http://${ip}:${config.adminPort}/health`);
   console.log(`  Agent           : ${bridge.agent?.llmEnabled ? '已配置 LLM' : '规则兜底模式'}`);
+  const astrbotStatus = (() => {
+    try {
+      return app.astrbot?.status?.() ?? null;
+    } catch {
+      return null;
+    }
+  })();
+  if (astrbotStatus) {
+    const stateText = {
+      running: '运行中',
+      starting: '启动中',
+      installing: '安装中',
+      'not-installed': '未安装（后台 → AstrBot → 一键安装）',
+      disabled: '已禁用',
+      error: '异常',
+      stopped: '已停止',
+    }[astrbotStatus.state] ?? astrbotStatus.state;
+    console.log(`  AstrBot         : ${stateText} · ${astrbotStatus.mode} · ${astrbotStatus.baseUrl}`);
+  }
   console.log('  按 Ctrl+C 结束');
   console.log('');
 }

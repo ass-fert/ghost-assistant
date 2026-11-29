@@ -25,12 +25,12 @@ const DEVICE_ICONS = {
 
 const iconFor = (device) => DEVICE_ICONS[device.deviceType] ?? DEVICE_ICONS.sensor;
 
-export function createDevicePanel({ store, home }) {
+export function createDevicePanel({ store, home, root = document }) {
   const els = {
-    list: document.getElementById('device-list'),
-    sceneRow: document.getElementById('scene-row'),
-    panelEnv: document.getElementById('panel-env'),
-    panelCount: document.getElementById('panel-count'),
+    list: root.querySelector('#device-list'),
+    sceneRow: root.querySelector('#scene-row'),
+    panelEnv: root.querySelector('#panel-env'),
+    panelCount: root.querySelector('#panel-count'),
   };
   const rows = new Map();
   let renderedKey = '';

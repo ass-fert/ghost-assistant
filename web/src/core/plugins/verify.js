@@ -23,7 +23,7 @@ export function canonicalize(value) {
 }
 
 export function stripSignature(manifest) {
-  const { signature, ...rest } = manifest;
+  const { signature: _signature, ...rest } = manifest;
   return rest;
 }
 

@@ -137,10 +137,25 @@ export function stateText(device) {
   }
 }
 
+const SENSOR_DEFAULTS = Object.freeze({ sensorIntervalMs: 15000, sensorSimulation: true });
+
+function sanitizeSensorOptions(input = {}) {
+  const source = input && typeof input === 'object' ? input : {};
+  const numeric = Number(source.sensorIntervalMs);
+  return {
+    sensorIntervalMs: Number.isFinite(numeric) ? Math.min(300000, Math.max(1000, numeric)) : SENSOR_DEFAULTS.sensorIntervalMs,
+    sensorSimulation: source.sensorSimulation === undefined
+      ? SENSOR_DEFAULTS.sensorSimulation
+      : Boolean(source.sensorSimulation),
+  };
+}
+
 export class HomeController {
-  constructor({ onChange, onPublish, onNeedConfirm, onRiskResult, onAlert, onSensor, onSample }) {
+  constructor({ onChange, onPublish, onNeedConfirm, onRiskResult, onAlert, onSensor, onSample, options = {} }) {
     this.devices = new Map(CATALOG.map((device) => [device.deviceId, { ...device }]));
     this.sensor = { temperature: 24.6, humidity: 52 };
+    this.sensorOptions = sanitizeSensorOptions(options);
+    this.sensorTimer = null;
     this.onChange = onChange ?? (() => {});
     this.onPublish = onPublish ?? (() => {});
     this.onNeedConfirm = onNeedConfirm ?? (async () => false);
@@ -149,6 +164,13 @@ export class HomeController {
     this.onSensor = onSensor ?? (() => {});
     this.onSample = onSample ?? (() => {});
     this.#startSensorDrift();
+  }
+
+  /** 运行时调整采样周期或关闭演示传感器（开发者选项）；变更后立即按新周期重启。 */
+  configure(options = {}) {
+    this.sensorOptions = sanitizeSensorOptions({ ...this.sensorOptions, ...options });
+    this.#startSensorDrift();
+    return this.sensorOptions;
   }
 
   /** 从持久化快照恢复设备（保留目录里新增的默认设备）。 */
@@ -303,7 +325,9 @@ export class HomeController {
   }
 
   #startSensorDrift() {
-    setInterval(() => {
+    this.#stopSensorDrift();
+    if (!this.sensorOptions.sensorSimulation) return;
+    this.sensorTimer = setInterval(() => {
       this.sensor.temperature = clamp(this.sensor.temperature + (Math.random() - 0.5) * 0.2, 23.4, 26.2);
       this.sensor.humidity = Math.round(clamp(this.sensor.humidity + (Math.random() - 0.5) * 2, 44, 60));
       this.onChange(this.list());
@@ -311,6 +335,11 @@ export class HomeController {
       const ts = Date.now();
       this.onSample({ deviceId: 'sensor_living_01', field: 'temp', value: Number(this.sensor.temperature.toFixed(2)), ts });
       this.onSample({ deviceId: 'sensor_living_01', field: 'humidity', value: this.sensor.humidity, ts });
-    }, 15000);
+    }, this.sensorOptions.sensorIntervalMs);
+  }
+
+  #stopSensorDrift() {
+    if (this.sensorTimer) clearInterval(this.sensorTimer);
+    this.sensorTimer = null;
   }
 }

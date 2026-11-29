@@ -6,12 +6,34 @@ import { parseMessage } from './protocol.js';
  * - 上行队列有界，断线期间丢弃最旧的非关键事件
  * - 只做协议传输，不承载业务逻辑
  */
+const DEFAULT_TIMING = Object.freeze({
+  connectTimeoutMs: 8000,
+  heartbeatMs: 20000,
+  watchdogMs: 45000,
+  reconnectBaseMs: 1000,
+  reconnectMaxMs: 10000,
+});
+
+/** 只接受正数；跨字段关系（上限 ≥ 起点、超时 ≥ 心跳）在这里兜底。 */
+function normalizeTiming(input = {}) {
+  const source = input && typeof input === 'object' ? input : {};
+  const out = {};
+  for (const [key, fallback] of Object.entries(DEFAULT_TIMING)) {
+    const numeric = Number(source[key]);
+    out[key] = Number.isFinite(numeric) && numeric > 0 ? numeric : fallback;
+  }
+  if (out.reconnectMaxMs < out.reconnectBaseMs) out.reconnectMaxMs = out.reconnectBaseMs;
+  if (out.watchdogMs < out.heartbeatMs) out.watchdogMs = out.heartbeatMs;
+  return out;
+}
+
 export class BridgeClient {
-  constructor({ getUrl, onStatus, onEvent, onLog }) {
+  constructor({ getUrl, onStatus, onEvent, onLog, timing = {} }) {
     this.getUrl = getUrl;
     this.onStatus = onStatus ?? (() => {});
     this.onEvent = onEvent ?? (() => {});
     this.onLog = onLog ?? (() => {});
+    this.timing = { ...DEFAULT_TIMING, ...normalizeTiming(timing) };
 
     this.socket = null;
     this.status = 'idle';
@@ -41,6 +63,13 @@ export class BridgeClient {
     clearTimeout(this.reconnectTimer);
     this.#teardown();
     if (!this.stopped) this.#connect();
+  }
+
+  /** 运行时调整重连/心跳参数；心跳在跑时立即按新周期重启，无需重新连接。 */
+  configure(timing = {}) {
+    this.timing = { ...this.timing, ...normalizeTiming({ ...this.timing, ...timing }) };
+    if (this.heartbeatTimer) this.#startHeartbeat();
+    return this.timing;
   }
 
   send(event, { key = false } = {}) {
@@ -75,7 +104,7 @@ export class BridgeClient {
         this.onLog('连接超时');
         socket.close();
       }
-    }, 8000);
+    }, this.timing.connectTimeoutMs);
 
     socket.addEventListener('open', () => {
       clearTimeout(connectTimeout);
@@ -117,14 +146,14 @@ export class BridgeClient {
     this.#stopHeartbeat();
     this.heartbeatTimer = setInterval(() => {
       this.send({ type: 'ping', ts: Date.now() });
-    }, 20000);
+    }, this.timing.heartbeatMs);
 
     this.watchdogTimer = setInterval(() => {
-      if (Date.now() - this.lastMessageAt > 45000) {
+      if (Date.now() - this.lastMessageAt > this.timing.watchdogMs) {
         this.onLog('心跳超时，准备重连');
         this.socket?.close();
       }
-    }, 5000);
+    }, Math.min(5000, Math.max(1000, this.timing.heartbeatMs / 2)));
   }
 
   #stopHeartbeat() {
@@ -133,7 +162,10 @@ export class BridgeClient {
   }
 
   #scheduleReconnect() {
-    const delay = Math.min(10000, 1000 * 2 ** Math.min(this.attempts, 3));
+    const delay = Math.min(
+      this.timing.reconnectMaxMs,
+      this.timing.reconnectBaseMs * 2 ** Math.min(this.attempts, 3),
+    );
     this.attempts += 1;
     clearTimeout(this.reconnectTimer);
     this.reconnectTimer = setTimeout(() => this.#connect(), delay + Math.random() * 400);

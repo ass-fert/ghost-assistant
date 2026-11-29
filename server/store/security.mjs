@@ -45,10 +45,18 @@ export function isSensitiveKey(key) {
   return SENSITIVE_RE.test(String(key ?? ''));
 }
 
-/** 敏感配置一律脱敏，不回传真实值。 */
-export function maskConfigValue(key, value) {
-  if (!isSensitiveKey(key)) return value;
-  return value === undefined || value === null || value === '' ? value : '******';
+/** 敏感配置一律脱敏，不回传真实值；对象/数组递归处理嵌套密钥。 */
+export function maskConfigValue(key, value, depth = 0) {
+  if (isSensitiveKey(key)) return value === undefined || value === null || value === '' ? value : '******';
+  if (depth < 4 && value && typeof value === 'object') {
+    if (Array.isArray(value)) return value.map((item) => maskConfigValue('', item, depth + 1));
+    const out = {};
+    for (const [childKey, childValue] of Object.entries(value)) {
+      out[childKey] = maskConfigValue(childKey, childValue, depth + 1);
+    }
+    return out;
+  }
+  return value;
 }
 
 export function maskConfigObject(config) {

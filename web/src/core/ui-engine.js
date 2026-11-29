@@ -16,9 +16,9 @@
  * - build 只做一次，update() 只同步变化的 DOM；
  * - update() 节流到最多 10 次/秒；输入框聚焦、滑块拖动中不覆盖用户输入。
  */
-import { UPDATE_INTERVAL_MS } from './ui-engine/constants.js';
+import { HISTORY_TTL_MS, UPDATE_INTERVAL_MS } from './ui-engine/constants.js';
 import { make, childrenOf, formatValue, isOnLike, normalizeColor, normalizeOptions } from './ui-engine/format.js';
-import { parseStateAddress, parseVisibleWhen } from './ui-engine/address.js';
+import { compareBinding, parseStateAddress, parseVisibleWhen } from './ui-engine/address.js';
 import { renderTable } from './ui-engine/table.js';
 import { renderChart } from './ui-engine/chart.js';
 
@@ -86,7 +86,7 @@ function createNodeElement(node, type, scope) {
   }
 }
 
-function renderText(node, scope) {
+function renderText(node) {
   const card = make('div', 'ui-card');
   if (node.title) card.appendChild(make('h4', null, node.title));
   const content = node.content ?? node.text ?? '';

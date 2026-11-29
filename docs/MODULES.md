@@ -25,8 +25,8 @@ node tools/boundary.mjs --verbose   # 打印完整依赖图
 | `web/src/shared` | DOM/时间/服务地址等无状态工具 | 无 |
 | `web/src/core` | 协议、存储、家居、语音、形象、告警、插件、市场、uiSchema 引擎 | `shared`、`core` 内部 |
 | `web/src/platform` | 浏览器 / Android `GhostShell` 适配 | `shared` |
-| `web/src/app` | 设置、会话、播报、下行、RPC、告警接线等应用服务 | `core`、`shared` |
-| `web/src/ui` | 首页壳层与视图组件 | `core`（只读模型/渲染器）、`shared` |
+| `web/src/app` | 设置、运行时预设、模型服务配置、屏幕常亮、会话、播报、下行、RPC、告警接线等应用服务 | `core`、`shared` |
+| `web/src/ui` | 首页壳层、面板宿主（`panel-host.js`）、设置弹层（`ui/settings/`）、视图组件 | `core`（只读模型/渲染器）、`shared` |
 | `web/src/pages` | 控制台路由页 | `core`、`ui`、`shared` |
 | `web/src/main.js` | **唯一组合根** | 全部 Web 上下文 |
 
@@ -44,6 +44,8 @@ node tools/boundary.mjs --verbose   # 打印完整依赖图
 | 存储 | `core/db.js` | `core/db/*` |
 | 告警 | `core/alerts.js` | `core/alerts/*` |
 | uiSchema | `core/ui-engine.js` | `core/ui-engine/*` |
+| 设置 | `ui/settings/index.js` | `ui/settings/*`（dev-lock / fields / 二级页 / log-view） |
+| 面板 | `ui/panels/index.js` | `ui/panels/*`（home / downloaded / rail）；宿主 `ui/panel-host.js` 是公开文件 |
 | 控制台 | `pages/console/index.js` | `pages/console/*` |
 | 平台 | `platform/index.js` | `platform/android.js`、`browser.js` |
 
@@ -58,7 +60,8 @@ node tools/boundary.mjs --verbose   # 打印完整依赖图
 | `server/kernel` | 结构化日志等基础设施 | 无 |
 | `server/devices` | 设备目录、风险判定、名称解析 | 无 |
 | `server/store` | 持久化（SQLite/JSON）、repos、门面 | `kernel` |
-| `server/agent` | LLM、工具、规则兜底、文本处理 | `devices`、`kernel`（`store` 由组合根注入） |
+| `server/agent` | LLM、工具、规则兜底、文本处理、本地意图判定、模型服务配置与密钥掩码 | `devices`、`kernel`（`store` 由组合根注入） |
+| `server/astrbot` | AstrBot 内置运行时：配置/安装/**宿主（process/inprocess）**/**传输（http/direct）**/OpenAPI 客户端 | `kernel`（`store` 与配置由组合根注入） |
 | `server/bridge` | WebSocket 桥、单连接会话、风险确认、RPC | `devices`、`agent`、`kernel`（`store` 注入） |
 | `server/admin` | 局域网后台、鉴权、按资源路由 | `store`、`bridge`、`kernel` |
 | `server/market` | 市场 API、签名、吊销 | `store`、`kernel` |
@@ -76,10 +79,21 @@ node tools/boundary.mjs --verbose   # 打印完整依赖图
 ### 服务端公共入口
 
 ```
-server/store/index.mjs     server/agent/index.mjs     server/bridge/index.mjs
-server/admin/index.mjs     server/market/index.mjs    server/devices/index.mjs
-server/kernel/index.mjs
+server/store/index.mjs     server/agent/index.mjs     server/astrbot/index.mjs
+server/bridge/index.mjs    server/admin/index.mjs     server/market/index.mjs
+server/devices/index.mjs   server/kernel/index.mjs
 ```
+
+### 第三方源码边界
+
+`vendor/astrbot/` 是内嵌的 AstrBot 4.29.4 源码（AGPL），**不属于** `web` / `server`
+模块矩阵，也不受 `npm run boundary` 约束：
+
+- 不要在这里写业务代码，不要从 `web` / `server` 直接 import 其 Python 文件；
+- 唯一集成点是 `server/astrbot/`：`vendor.mjs` 负责路径与完整性检查，`installer` /
+  `supervisor` 通过 `PYTHONPATH=vendor/astrbot` 启动它；
+- 升级时整目录替换，并同步 `requirements.txt` / `VERSION` / `SOURCE.json`，见
+  `vendor/astrbot/README.md`。
 
 跨模块引用示例：
 
@@ -100,9 +114,10 @@ server/start.mjs        进程入口（只做 CLI）
   └─ server/config.mjs  唯一的 process.env 读取与校验
   └─ server/app.mjs     组合根
        ├─ openStore({ dataDir })
-       ├─ new Agent({ store, llm })
+       ├─ createAstrBotRuntime({ store, defaults, dataDir })
+       ├─ new Agent({ store, llm, astrbot })
        ├─ createBridge({ port, token, store, agent }) -> start()
-       ├─ startAdmin({ port, store, password, bridge, marketUrl })
+       ├─ startAdmin({ port, store, password, bridge, astrbot, marketUrl })
        └─ startMarket({ port, marketDir, store })
 ```
 
@@ -111,7 +126,9 @@ server/start.mjs        进程入口（只做 CLI）
 - `GHOST_ENV=production` 时必须显式提供 `TOKEN` 与 `ADMIN_PASSWORD`，且拒绝演示默认值；
 - 端口重复、非法端口、非法模式启动即失败；
 - 开发模式允许演示默认值，但启动时输出告警；
-- LLM 只由 `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` 注入，未配置时走规则兜底。
+- LLM 只由 `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` 注入，未配置时走规则兜底；
+- AstrBot 的环境默认值由 `ASTRBOT_*` 注入 `config.mjs`，用户可在后台覆盖并持久化到
+  `store` 的 `astrbot.config`；运行时自身不读 `process.env`。
 
 ---
 
@@ -120,9 +137,10 @@ server/start.mjs        进程入口（只做 CLI）
 | 命令 | 层级 | 覆盖 |
 | --- | --- | --- |
 | `npm run boundary` | 架构 | 分层、公共入口、循环、未声明依赖、兼容壳 |
-| `npm run test:unit` | 单元/安全 | 告警 DSL、ZIP、协议、平台、模型目录、插件验签、配置 |
-| `npm run test:integration` | 集成 | store 双后端、bridge、admin 鉴权/CSRF/RPC、market、agent |
-| `npm test` | 全部 | 以上三项，CI 必跑 |
+| `npm run lint` | 静态 | `no-undef` / `no-unused-vars`（零预设） |
+| `npm run test:unit` | 单元/安全 | 告警 DSL、ZIP、协议、平台、模型目录、插件验签与运行时、静态服务、设置模型/预设、开发者锁、日志脱敏、模型服务配置、面板契约与权限、配置、AstrBot |
+| `npm run test:integration` | 集成 | store 双后端、bridge、admin 鉴权/CSRF/RPC、market、agent、模型服务通道 |
+| `npm test` | 全部 | 以上四项，CI 必跑 |
 
 新增模块的 Definition of Done：
 

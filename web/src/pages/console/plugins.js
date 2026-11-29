@@ -1,9 +1,14 @@
 /**
- * 控制台 · 插件：安装/启停/卸载/权限、WASM 工具试跑、ui_page 面板。
+ * 控制台 · 插件：面板管理、安装/启停/卸载/权限、WASM 工具试跑、ui_page 全屏页。
  */
 import { renderUiPage } from '../../core/ui-engine.js';
 import { h } from '../../shared/dom.js';
-import { BUCKET_MS, RANGE_MS } from '../../shared/time.js';
+import {
+  canPluginAction,
+  createPluginActionHandler,
+  historyReader,
+} from '../../ui/plugin-actions.js';
+import { createPanelManager } from './panels.js';
 
 const TRUST_LABEL = {
   official: ['官方签名', 'ok'],
@@ -11,33 +16,7 @@ const TRUST_LABEL = {
   unsigned: ['未签名', 'danger'],
 };
 
-async function queryHistory(db, address) {
-  const match = /^history:\/\/([^?]+)\?(.*)$/.exec(address);
-  if (!match) throw new Error('history 地址不合法');
-  const [, deviceId, query] = match;
-  const params = new URLSearchParams(query);
-  const field = params.get('field') ?? 'value';
-  const range = params.get('range') ?? '24h';
-  const agg = params.get('agg') ?? 'raw';
-  const to = Date.now();
-  const from = to - (RANGE_MS[range] ?? RANGE_MS['24h']);
-  return db.querySensor({ deviceId, field, from, to, agg, bucketMs: BUCKET_MS['24h'] });
-}
-
-async function handlePluginAction(home, ui, address, payload) {
-  if (!address?.startsWith('device://')) return;
-  const [deviceId, command] = address.slice('device://'.length).split('/');
-  const device = home.get(deviceId);
-  if (!device) {
-    ui?.toast('设备不存在');
-    return;
-  }
-  if (command === 'power') await home.setPower(deviceId, !['on', 'open'].includes(device.state));
-  else if (command === 'brightness' || command === 'temperature') await home.setValue(deviceId, Number(payload?.value ?? device.value));
-  else ui?.toast('已提交插件指令');
-}
-
-export async function renderPlugins({ db, home, plugins, ui }, body, nav) {
+export async function renderPlugins({ db, home, plugins, ui, panels }, body, nav) {
   if (!plugins) {
     body.append(h('div', { class: 'empty', text: '插件运行时未就绪' }));
     return null;
@@ -94,9 +73,14 @@ export async function renderPlugins({ db, home, plugins, ui }, body, nav) {
       const page = renderUiPage(schema, {
         getDevice: (id) => home.get(id),
         listDevices: () => home.list(),
-        can: () => true,
-        onAction: (address, payload) => handlePluginAction(home, ui, address, payload),
-        history: (address) => queryHistory(db, address),
+        // ui:panel 只决定能否进栏；数据能力仍按插件自己的权限范围判定
+        can: (address) => canPluginAction(record.permissions, address),
+        onAction: createPluginActionHandler({
+          home,
+          permissions: record.permissions,
+          toast: (message) => ui?.toast(message),
+        }),
+        history: historyReader(db),
         toast: (message) => ui?.toast(message),
       });
       body.innerHTML = '';
@@ -121,6 +105,7 @@ export async function renderPlugins({ db, home, plugins, ui }, body, nav) {
       const toggle = h('button', { class: 'switch', type: 'button', role: 'switch', 'aria-checked': String(record.enabled) });
       toggle.addEventListener('click', async () => {
         await plugins.setEnabled(record.id, !record.enabled);
+        await panels?.refresh?.();
         renderList();
       });
       const actions = h('div', { class: 'item-actions' });
@@ -157,6 +142,7 @@ export async function renderPlugins({ db, home, plugins, ui }, body, nav) {
   }
 
   pane.append(
+    createPanelManager({ panels, plugins, ui }, () => renderList()).el,
     h('div', { class: 'chart-box' },
       h('div', { class: 'pane-row' },
         h('span', { class: 'pane-note', text: '插件在独立 Worker 沙盒中运行，权限与信任等级受限。' }),

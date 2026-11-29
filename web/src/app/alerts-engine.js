@@ -6,8 +6,22 @@ import { AlertEngine } from '../core/alerts.js';
 import { UPLINK } from '../core/protocol.js';
 
 const TICK_MS = 5000;
+const TOAST_MS = 5200;
 
-export function createAlertsRuntime({ store, db, home, client, ui, avatar, chat, savedRules = [] }) {
+function sanitizeOptions(input = {}) {
+  const source = input && typeof input === 'object' ? input : {};
+  const num = (value, fallback, min, max) => {
+    const numeric = Number(value);
+    return Number.isFinite(numeric) ? Math.min(max, Math.max(min, numeric)) : fallback;
+  };
+  return {
+    alertsTickMs: num(source.alertsTickMs, TICK_MS, 500, 60000),
+    alertToastMs: num(source.alertToastMs, TOAST_MS, 1000, 30000),
+  };
+}
+
+export function createAlertsRuntime({ store, db, home, client, ui, avatar, chat, savedRules = [], options = {} }) {
+  const config = sanitizeOptions(options);
   const alerts = new AlertEngine({
     getDevice: (deviceId) => {
       if (deviceId === 'sensor_living_01') {
@@ -32,7 +46,7 @@ export function createAlertsRuntime({ store, db, home, client, ui, avatar, chat,
         severity: event.severity === 'warn' ? 'warning' : event.severity,
         ts: event.ts ?? Date.now(),
       });
-      ui.toast(`${event.severity === 'critical' ? '严重告警' : '提醒'}：${event.msg}`, 'warn', 5200);
+      ui.toast(`${event.severity === 'critical' ? '严重告警' : '提醒'}：${event.msg}`, 'warn', config.alertToastMs);
       avatar.setEmotion('worried');
       avatar.playMotion('tilt');
       chat.push('assistant', `${event.msg}。`, { fresh: true, kind: 'alert' });
@@ -40,18 +54,30 @@ export function createAlertsRuntime({ store, db, home, client, ui, avatar, chat,
   });
 
   alerts.setRules(savedRules);
-  const timer = setInterval(() => {
-    try {
-      alerts.tick();
-    } catch (error) {
-      console.warn('[alerts] tick failed', error.message);
-    }
-  }, TICK_MS);
+  let timer = null;
+  const start = () => {
+    if (timer) clearInterval(timer);
+    timer = setInterval(() => {
+      try {
+        alerts.tick();
+      } catch (error) {
+        console.warn('[alerts] tick failed', error.message);
+      }
+    }, config.alertsTickMs);
+  };
+  start();
 
   return {
     alerts,
+    /** 运行时调整规则心跳与提示时长（开发者选项）。 */
+    configure(next = {}) {
+      Object.assign(config, sanitizeOptions({ ...config, ...next }));
+      start();
+      return config;
+    },
     dispose() {
       clearInterval(timer);
+      timer = null;
     },
   };
 }

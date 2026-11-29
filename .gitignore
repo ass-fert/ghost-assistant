@@ -18,6 +18,11 @@ tools/wasm/node_modules/
 market/keys/
 market/index/
 server/data/
+# 运行时数据与交叉编译产物：不入库
+data/
+android/app/wheels/
 .DS_Store
 Thumbs.db
 android/app/.cxx/
+__pycache__/
+*.pyc

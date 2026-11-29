@@ -65,6 +65,7 @@ export async function startMarket(options = {}) {
   const revocationSignature = sign('sha256', Buffer.from(revocationPayload, 'utf8'), keys.privateKey).toString('base64');
 
   const port = Number(options.port ?? process.env.MARKET_PORT ?? 8091);
+  const host = String(options.host ?? '0.0.0.0');
   const store = options.store ?? null;
   const startedAt = Date.now();
 
@@ -217,10 +218,10 @@ export async function startMarket(options = {}) {
     };
     http.once('error', onError);
     http.once('listening', onListening);
-    http.listen(port, '0.0.0.0');
+    http.listen(port, host);
   });
 
-  console.log(`[market] http://0.0.0.0:${port}/market/list（keyId ${keys.keyId}）`);
+  console.log(`[market] http://${host}:${port}/market/list（keyId ${keys.keyId}）`);
 
   return {
     port,

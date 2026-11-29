@@ -2,7 +2,7 @@
  * 告警引擎：规则状态机、持续判定、冷却、文案与事件输出。
  * 表达式解析见 ./alerts/parser.js。
  */
-import { parseRule, FIELD_LABELS } from './parser.js';
+import { parseRule, FIELD_LABELS, readField } from './parser.js';
 
 
 function createState(expr) {

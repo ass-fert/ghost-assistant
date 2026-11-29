@@ -3,16 +3,18 @@
  * 只负责数据，不碰 DOM；UI 通过 actions.updateSettings 改写后由这里落盘。
  */
 import { DEFAULT_MODEL_ID, importedModels, listModels, modelOf, registerModel } from '../core/models.js';
+import { normalizeSettings } from '../core/settings-schema.js';
+import { splitWsUrl } from '../core/ws-url.js';
 import { serviceHost } from '../shared/host.js';
 
 export const SETTINGS_KEY = 'ghost.settings.v1';
 export const IMPORTED_MODELS_KEY = 'ghost.models.v1';
 const MODEL_DEFAULT_KEY = 'ghost.modelDefault.v2';
 
-function defaultWsUrl(platform) {
+/** 首次启动的默认连接：地址与令牌分开，令牌不再拼进地址。 */
+function defaultConnection(platform) {
   const injected = platform?.defaultWsUrl?.();
-  if (injected) return injected;
-  return `ws://${serviceHost()}:8899/ws?token=ghost-demo`;
+  return splitWsUrl(injected || `ws://${serviceHost()}:8899/ws?token=ghost-demo`);
 }
 
 function readJson(key, fallback) {
@@ -25,15 +27,15 @@ function readJson(key, fallback) {
 
 /** 读取设置、注册已导入模型、执行 2.0 的「缘」迁移，最后校验当前模型可用。 */
 export function loadSettings(platform) {
-  const settings = {
-    wsUrl: defaultWsUrl(platform),
-    autoSpeak: true,
-    subtitles: true,
-    maintenance: false,
-    voiceWatch: false,
-    modelId: DEFAULT_MODEL_ID,
-    ...readJson(SETTINGS_KEY, {}),
-  };
+  const stored = readJson(SETTINGS_KEY, {});
+  const defaults = defaultConnection(platform);
+  // v2 → v3 迁移：旧数据把 token 拼在 wsUrl 里，读取时拆开；新字段缺失时补默认值
+  const legacy = splitWsUrl(stored.wsUrl);
+  const settings = normalizeSettings({
+    ...stored,
+    wsUrl: legacy.wsUrl || defaults.wsUrl,
+    wsToken: stored.wsToken || legacy.wsToken || defaults.wsToken,
+  });
 
   for (const model of readJson(IMPORTED_MODELS_KEY, [])) {
     if (model?.id) registerModel(model);
@@ -57,7 +59,8 @@ export function loadSettings(platform) {
 
 export function persistSettings(settings) {
   try {
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+    // 落盘前归一化：范围/类型永远合法，避免手改 localStorage 把运行时带崩
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(normalizeSettings(settings)));
   } catch {
     /* 隐私模式忽略 */
   }

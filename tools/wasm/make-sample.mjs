@@ -62,9 +62,10 @@ const manifest = {
   version: '1.0.0',
   apiVersion: 1,
   type: 'ui_page',
-  description: '示例插件：床头灯渐暗 + 室温曲线 + 一个 WASM 工具',
-  permissions: ['device:control:*', 'device:state:*', 'storage:read', 'storage:write'],
+  description: '示例插件：床头灯渐暗 + 室温曲线 + 一个 WASM 工具；同时演示下载面板',
+  permissions: ['device:control:*', 'device:state:*', 'storage:read', 'storage:write', 'ui:panel'],
   entry: { ui: 'ui/page.json', wasm: 'plugin.wasm' },
+  ui: { panel: { title: '助眠', icon: '🌙', order: 20 } },
   tools: [
     {
       name: 'answer',

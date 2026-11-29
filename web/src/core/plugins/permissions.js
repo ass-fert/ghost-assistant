@@ -21,6 +21,7 @@ export const SCOPES = [
   'storage:write',
   'network:connect',
   'alert:emit',
+  'ui:panel',
 ];
 
 export function parsePermission(text) {
@@ -52,7 +53,9 @@ function matchRange(range, target) {
  * @returns {string|null} 拒绝原因，null 表示允许
  */
 export function checkHostCall(plugin, method, args, { isHighRisk } = {}) {
-  const perms = plugin.permissions ?? [];
+  // 插件记录里存的是原始字符串（"network:connect:api.example.com"），
+  // 这里统一归一化一次，调用方不需要记得先 parsePermissions。
+  const perms = (plugin.permissions ?? []).map((p) => (typeof p === 'string' ? parsePermission(p) : p));
   const trust = plugin.trust ?? 'unsigned';
   const deny = (reason) => reason;
 

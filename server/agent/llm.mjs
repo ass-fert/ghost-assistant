@@ -2,15 +2,58 @@
 
 export const LLM_CONNECT_TIMEOUT_MS = 3000;
 export const LLM_TOTAL_TIMEOUT_MS = 15000;
+export const LLM_DEFAULT_MODEL = 'gpt-4o-mini';
 
-export function readLlmConfig() {
-  if (String(process.env.LLM_DISABLED ?? '') === '1') return null;
-  const baseUrl = String(process.env.LLM_BASE_URL ?? '').trim();
+/** 持久化 key：与 admin 的通用配置共用 store，但只允许这里的代码写入。 */
+export const LLM_CONFIG_KEYS = Object.freeze({
+  baseUrl: 'llm.base_url',
+  apiKey: 'llm.api_key',
+  model: 'llm.model',
+});
+
+/** 平板写入的配置（store）；没有接口地址时视为未配置。 */
+export function readStoredLlm(store) {
+  const baseUrl = String(store?.getConfig?.(LLM_CONFIG_KEYS.baseUrl, '') ?? '').trim();
   if (!baseUrl) return null;
   return {
     baseUrl,
-    apiKey: String(process.env.LLM_API_KEY ?? '').trim(),
-    model: String(process.env.LLM_MODEL ?? 'gpt-4o-mini').trim() || 'gpt-4o-mini',
+    apiKey: String(store?.getConfig?.(LLM_CONFIG_KEYS.apiKey, '') ?? '').trim(),
+    model: String(store?.getConfig?.(LLM_CONFIG_KEYS.model, '') ?? '').trim() || LLM_DEFAULT_MODEL,
+  };
+}
+
+/** 校验并归一化平板提交的配置；非法值抛出中文错误。 */
+export function normalizeLlmPatch(patch = {}) {
+  const baseUrl = String(patch.baseUrl ?? '').trim().replace(/\/+$/, '');
+  if (!baseUrl) throw new Error('接口地址不能为空');
+  let parsed;
+  try {
+    parsed = new URL(baseUrl);
+  } catch {
+    throw new Error('接口地址不是合法 URL');
+  }
+  if (!['http:', 'https:'].includes(parsed.protocol)) throw new Error('接口地址只支持 http/https');
+  const model = String(patch.model ?? '').trim() || LLM_DEFAULT_MODEL;
+  if (model.length > 128) throw new Error('模型名过长');
+  const rawKey = patch.apiKey === undefined || patch.apiKey === null ? '' : String(patch.apiKey).trim();
+  if (rawKey.length > 512) throw new Error('API Key 过长');
+  return { baseUrl, model, apiKey: rawKey };
+}
+
+/** 对外只暴露尾号：任何响应、日志、导出都不能带出明文密钥。 */
+export function maskLlmStatus(llm, { source = 'none' } = {}) {
+  if (!llm?.baseUrl) {
+    return { configured: false, source: 'none', baseUrl: '', model: '', hasKey: false, keyTail: '', maskedKey: '' };
+  }
+  const apiKey = String(llm.apiKey ?? '');
+  return {
+    configured: true,
+    source,
+    baseUrl: llm.baseUrl,
+    model: llm.model || LLM_DEFAULT_MODEL,
+    hasKey: Boolean(apiKey),
+    keyTail: apiKey ? apiKey.slice(-4) : '',
+    maskedKey: apiKey ? `••••${apiKey.slice(-4)}` : '',
   };
 }
 
@@ -31,16 +74,20 @@ export async function chatCompletion(llm, messages, tools) {
     connectTimer = setTimeout(() => controller.abort(new Error('LLM 连接超时')), LLM_CONNECT_TIMEOUT_MS);
     const headers = { 'content-type': 'application/json' };
     if (llm.apiKey) headers.authorization = `Bearer ${llm.apiKey}`;
+    const body = {
+      model: llm.model,
+      messages,
+      temperature: 0.4,
+    };
+    // 测试连接等场景不传工具：部分兼容实现会拒绝空的 tools
+    if (Array.isArray(tools) && tools.length) {
+      body.tools = tools;
+      body.tool_choice = 'auto';
+    }
     const response = await fetch(url, {
       method: 'POST',
       headers,
-      body: JSON.stringify({
-        model: llm.model,
-        messages,
-        tools,
-        tool_choice: 'auto',
-        temperature: 0.4,
-      }),
+      body: JSON.stringify(body),
       signal: controller.signal,
     });
     clearTimeout(connectTimer);

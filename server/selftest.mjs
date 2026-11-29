@@ -263,9 +263,72 @@ async function main() {
     });
 
     /* ------------------------------ 启动服务 ------------------------------ */
+    const fakeAstrBotConfig = {
+      enabled: true,
+      mode: 'local',
+      port: 6185,
+      rootDir: join(tempDir, 'astrbot'),
+      baseUrl: 'http://127.0.0.1:6185',
+      hasApiKey: false,
+      apiKey: '',
+      dashboardPassword: '',
+      username: 'ghost',
+      sessionId: 'ghost-main',
+    };
+    const fakeAstrBot = {
+      status() {
+        return {
+          state: 'running',
+          enabled: true,
+          mode: 'local',
+          running: true,
+          installed: true,
+          installation: { version: '4.99.0', installed: true },
+          process: { pid: 4321, status: 'running' },
+          baseUrl: 'http://127.0.0.1:6185',
+          dashboardUrl: 'http://127.0.0.1:6185',
+          port: 6185,
+          lastError: '',
+          install: { status: 'done', percent: 100 },
+          config: fakeAstrBotConfig,
+        };
+      },
+      logs() {
+        return [{ ts: Date.now(), level: 'info', message: 'fake astrbot log' }];
+      },
+      async updateSettings(patch) {
+        Object.assign(fakeAstrBotConfig, patch);
+        return { ...fakeAstrBot.status(), pending: false };
+      },
+      async start() {
+        return { state: 'running' };
+      },
+      async stop() {
+        return { state: 'stopped' };
+      },
+      async restart() {
+        return { state: 'running' };
+      },
+      async testConnection() {
+        return { ok: true, message: 'AstrBot 可访问', dashboardUrl: 'http://127.0.0.1:6185' };
+      },
+      async resetDashboardPassword(password) {
+        fakeAstrBotConfig.dashboardPassword = password;
+        return true;
+      },
+      async install() {
+        return { version: '4.99.0' };
+      },
+    };
     bridgeServer = createBridge({ port: bridgePort, token, store, agent: new Agent({ store, llm: null }) });
     await bridgeServer.start();
-    adminServer = await startAdmin({ port: adminPort, store, password: adminPassword, bridge: bridgeServer });
+    adminServer = await startAdmin({
+      port: adminPort,
+      store,
+      password: adminPassword,
+      bridge: bridgeServer,
+      astrbot: fakeAstrBot,
+    });
     marketServer = await startMarket({ port: marketPort, marketDir, store });
 
     /* ------------------------------ 鉴权 ------------------------------ */
@@ -340,6 +403,56 @@ async function main() {
       assert(read.json.config['llm.api_key'] === '******', '敏感字段未脱敏');
       assert(read.json.config['ui.theme'] === 'purple', '普通字段未保存');
       assert(store.getConfig('llm.api_key') === 'sk-very-secret', '真实值未保存');
+    });
+
+    await test('admin: 通用配置接口不泄露 AstrBot 嵌套密钥', async () => {
+      store.setConfig('astrbot.config', {
+        mode: 'local',
+        apiKey: 'abk_secret_value',
+        dashboardPassword: 'DashboardSecret1',
+      });
+      const read = await request('/api/config/get', { cookie });
+      assert(read.status === 200, '读取配置失败');
+      assert(!('astrbot.config' in read.json.config), 'AstrBot 配置不应出现在通用配置里');
+      store.deleteConfig('astrbot.config');
+    });
+
+    await test('admin: AstrBot 状态与配置接口鉴权后可用', async () => {
+      const anonymous = await request('/api/astrbot/status');
+      assert(anonymous.status === 401, `未鉴权状态码 ${anonymous.status}`);
+      const status = await request('/api/astrbot/status', { cookie });
+      assert(status.status === 200, `状态码 ${status.status}`);
+      assert(status.json.available === true, '运行时未标记可用');
+      assert(status.json.state === 'running', '运行状态错误');
+      assert(status.json.config.mode === 'local', '配置未返回');
+      assert(Array.isArray(status.json.logs) && status.json.logs.length >= 1, '日志未返回');
+
+      const saved = await request('/api/astrbot/config', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin, 'x-ghost-csrf': csrf },
+        body: JSON.stringify({ config: { enabled: true, mode: 'local', autoStart: true } }),
+        cookie,
+      });
+      assert(saved.status === 200, `保存状态码 ${saved.status}：${saved.text}`);
+      assert(saved.json.config.enabled === true, '配置未生效');
+      assert(fakeAstrBotConfig.autoStart === true, '运行时未收到配置');
+
+      const tested = await request('/api/astrbot/test', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin, 'x-ghost-csrf': csrf },
+        body: '{}',
+        cookie,
+      });
+      assert(tested.status === 200 && tested.json.ok === true, '连通性测试失败');
+
+      const password = await request('/api/astrbot/password', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin, 'x-ghost-csrf': csrf },
+        body: JSON.stringify({ password: 'NewPass123' }),
+        cookie,
+      });
+      assert(password.status === 200, `密码重置失败：${password.status}`);
+      assert(fakeAstrBotConfig.dashboardPassword === 'NewPass123', '密码未传给运行时');
     });
 
     await test('admin: 上传扩展名与 ZIP 魔数校验', async () => {
@@ -430,8 +543,81 @@ async function main() {
       assert(ws.readyState === WebSocket.OPEN, 'WS 未保持连接');
     });
 
-    await test('admin: 在线后设备列表 RPC 成功', async () => {
-      const response = await request('/api/device/list', { cookie });
+    /* ------------------------------ 模型服务配置通道 ------------------------------ */
+    const llmWaiters = new Set();
+    ws.on('message', (raw) => {
+      let message;
+      try {
+        message = JSON.parse(raw.toString());
+      } catch {
+        return;
+      }
+      if (!String(message.type ?? '').startsWith('llm_')) return;
+      for (const waiter of [...llmWaiters]) {
+        if (!waiter.match(message)) continue;
+        llmWaiters.delete(waiter);
+        waiter.resolve(message);
+      }
+    });
+
+    function requestLlm(payload, timeoutMs = 4000) {
+      return new Promise((resolvePromise, rejectPromise) => {
+        const waiter = {
+          match: (message) => message.type === payload.type && message.requestId === payload.requestId,
+          resolve: resolvePromise,
+        };
+        llmWaiters.add(waiter);
+        const timer = setTimeout(() => {
+          if (llmWaiters.delete(waiter)) rejectPromise(new Error('LLM 响应超时'));
+        }, timeoutMs);
+        const done = waiter.resolve;
+        waiter.resolve = (message) => {
+          clearTimeout(timer);
+          done(message);
+        };
+        ws.send(JSON.stringify(payload));
+      });
+    }
+
+    await test('bridge: llm_status 初始未配置', async () => {
+      const message = await requestLlm({ type: 'llm_status', requestId: 'llm_selftest_1' });
+      assert(message.ok === true, `ok=${message.ok} ${message.error?.message ?? ''}`);
+      assert(message.data?.configured === false, '初始应为未配置');
+      assert(message.data?.source === 'none', `source=${message.data?.source}`);
+    });
+
+    await test('bridge: llm_config 保存后只回密钥尾号', async () => {
+      const secret = 'sk-selftest-1234';
+      const saved = await requestLlm({
+        type: 'llm_config',
+        requestId: 'llm_selftest_2',
+        baseUrl: 'https://api.example.com/v1',
+        model: 'gpt-4o-mini',
+        apiKey: secret,
+      });
+      assert(saved.ok === true, saved.error?.message);
+      assert(saved.data?.configured === true, '保存后应为已配置');
+      assert(saved.data?.keyTail === '1234', `尾号=${saved.data?.keyTail}`);
+      assert(!JSON.stringify(saved).includes(secret), '响应不得包含明文密钥');
+
+      const status = await requestLlm({ type: 'llm_status', requestId: 'llm_selftest_3' });
+      assert(status.data?.source === 'settings', `source=${status.data?.source}`);
+      assert(status.data?.hasKey === true, '应标记已有密钥');
+    });
+
+    await test('bridge: llm_config 拒绝非法地址', async () => {
+      const bad = await requestLlm({
+        type: 'llm_config',
+        requestId: 'llm_selftest_4',
+        baseUrl: 'ftp://example.com',
+        model: 'm',
+        apiKey: '',
+      });
+      assert(bad.ok === false, '非法地址应被拒绝');
+      assert(/http\/https/.test(bad.error?.message ?? ''), bad.error?.message);
+    });
+
+    await test('admin: 在线后设备列表 RPC 成功', async () => {      const response = await request('/api/device/list', { cookie });
       assert(response.status === 200, `状态码 ${response.status}：${response.text}`);
       assert(Array.isArray(response.json.items) && response.json.items[0].deviceId === 'light_living_01', '设备数据错误');
       assert(rpcCalls.includes('device.list'), '未收到 RPC 请求');

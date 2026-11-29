@@ -21,7 +21,9 @@ jobs:
       - run: npm ci
       - name: 模块边界检查
         run: npm run boundary
-      - name: 单元测试（含插件验签安全用例）
+      - name: 静态检查（no-undef / no-unused-vars）
+        run: npm run lint
+      - name: 单元测试（含插件运行时与静态服务回归）
         run: npm run test:unit
       - name: 服务端集成测试
         run: npm run test:integration
