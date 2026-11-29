@@ -45,13 +45,20 @@ env:
   SOURCE_REF: ${{ inputs.source_ref || 'v22.23.2' }}
   NDK_VERSION: ${{ inputs.ndk_version || '27.2.12479018' }}
   API_LEVEL: ${{ inputs.api_level || '30' }}
-  TARGET_ARCH: ${{ inputs.arch || 'arm64' }}
 
 jobs:
   build:
+    strategy:
+      fail-fast: false
+      matrix:
+        # dispatch 只跑指定架构；push（改 workflow 自测）时两个架构都产，
+        # 这样真机（arm64）与模拟器（x86_64）各有一份产物。
+        arch: ${{ github.event_name == 'workflow_dispatch' && fromJSON(format('["{0}"]', inputs.arch)) || fromJSON('["arm64","x86_64"]') }}
     # 22.04 自带的 python3.10 在 android-configure 的白名单里；24.04 只有 3.12，会被拒绝执行
     runs-on: ubuntu-22.04
     timeout-minutes: 120
+    env:
+      TARGET_ARCH: ${{ matrix.arch }}
     steps:
       - name: 检出本仓库（用它的对齐门禁）
         uses: actions/checkout@v4
@@ -74,7 +81,7 @@ jobs:
           path: |
             nodejs-mobile/out
             nodejs-mobile/out_android
-          key: libnode-${{ env.SOURCE_REF }}-${{ env.NDK_VERSION }}-${{ env.TARGET_ARCH }}-${{ env.API_LEVEL }}
+          key: libnode-${{ env.SOURCE_REF }}-${{ env.NDK_VERSION }}-${{ matrix.arch }}-${{ env.API_LEVEL }}
 
       - name: 安装构建依赖
         run: |
@@ -153,7 +160,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: libnode-${{ env.TARGET_ARCH }}-${{ env.SOURCE_REF }}
+          name: libnode-${{ matrix.arch }}-${{ env.SOURCE_REF }}
           path: dist/libnode
           if-no-files-found: error
           retention-days: 30
