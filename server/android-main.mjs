@@ -150,6 +150,9 @@ export async function startAndroidServer(raw, { logger = console, pythonHost = n
     dataDir: config.dataDir,
     store: app.store?.kind ?? 'json',
     astrbot: config.astrbot.enabled ? 'enabled' : 'disabled',
+    // 设备上的运行时探针：libnode 用 --with-intl=none 构建，Intl 缺失会影响 toLocaleString/localeCompare
+    node: process.version,
+    intl: typeof Intl !== 'undefined' ? 'yes' : 'no',
   };
   // 单行、可 grep：原生侧与真机验收脚本只认这一行。
   logger.log(`[ghost] READY ${JSON.stringify(ready)}`);

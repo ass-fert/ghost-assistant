@@ -22,6 +22,12 @@ export function createAndroidPlatform(shell = globalThis.GhostShell) {
     defaultWsUrl: () => call(shell, 'defaultWsUrl', '') || '',
     appVersion: () => call(shell, 'appVersion', '') || '',
 
+    /** 只有带内置 Node 的构建（-PghostNode=on）才可用；地址含一次性令牌。 */
+    builtinServer: {
+      available: () => Boolean(call(shell, 'hasBuiltinServer', false)),
+      url: () => call(shell, 'builtinWsUrl', '') || '',
+    },
+
     setSpeaking: (active) => call(shell, 'setSpeaking', undefined, Boolean(active)),
     setEmotion: (emotion) => call(shell, 'setEmotion', undefined, emotion ?? 'neutral'),
     setParam: (id, value) => call(shell, 'setParam', undefined, id, Number(value) || 0),

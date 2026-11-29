@@ -1,4 +1,4 @@
-/** 设置 · 连接：地址、折叠的令牌、紧凑状态与一个重连按钮。 */
+/** 设置 · 连接：服务来源（内置 / 远程）、地址与折叠令牌、状态与重连。 */
 import { maskToken } from '../../core/ws-url.js';
 import { escapeHtml } from '../../shared/dom.js';
 import { CONNECTION_LABELS } from './navigation.js';
@@ -12,14 +12,39 @@ function validAddress(address) {
   }
 }
 
-export function renderConnection({ settings, connection }) {
+function stateOf(connection) {
   const label = CONNECTION_LABELS[connection] ?? connection;
-  const hasToken = Boolean(settings.wsToken);
-  const masked = maskToken(settings.wsToken);
   const stateClass = connection === 'online' ? 'ok' : connection === 'connecting' ? 'wait' : '';
+  return { label, stateClass };
+}
+
+function builtinHtml(available) {
+  if (!available) {
+    return `
+      <section class="setting-group">
+        <h3 class="setting-group-title">内置服务</h3>
+        <p class="setting-hint">当前构建没有内置服务（需要用 <code>-PghostNode=on</code> 打包）。</p>
+      </section>`;
+  }
   return `
     <section class="setting-group">
-      <h3 class="setting-group-title">服务器</h3>
+      <h3 class="setting-group-title">内置服务</h3>
+      <div class="setting-field">
+        <div class="setting-label"><span>地址</span><small>只在本机回环</small></div>
+        <div class="setting-control"><code class="conn-code">127.0.0.1:8899</code></div>
+      </div>
+      <div class="setting-field">
+        <div class="setting-label"><span>访问令牌</span><small>首次启动随机生成，保存在本机</small></div>
+        <div class="setting-control"><code class="conn-code">•••• 已托管</code></div>
+      </div>
+      <button class="btn accent block conn-save" type="button" id="reconnect-now">重新连接</button>
+    </section>`;
+}
+
+function remoteHtml(settings, hasToken, masked) {
+  return `
+    <section class="setting-group">
+      <h3 class="setting-group-title">远程服务</h3>
       <label class="setting-stack">
         <span class="setting-label">
           <span>服务器地址</span>
@@ -52,20 +77,63 @@ export function renderConnection({ settings, connection }) {
       </div>
 
       <button class="btn accent block conn-save" type="button" id="save-conn">保存并重连</button>
+    </section>`;
+}
+
+export function renderConnection({ settings, connection, platform }) {
+  const builtinAvailable = Boolean(platform?.builtinServer?.available?.());
+  const mode = settings.serverMode === 'builtin' && builtinAvailable ? 'builtin' : 'remote';
+  const { label, stateClass } = stateOf(connection);
+  const hasToken = Boolean(settings.wsToken);
+  const masked = maskToken(settings.wsToken);
+
+  return `
+    <section class="setting-group">
+      <h3 class="setting-group-title">服务来源</h3>
+      <div class="seg-options" role="group" aria-label="服务来源">
+        <button class="seg-btn ${mode === 'builtin' ? 'active' : ''}" type="button" data-server-mode="builtin"
+          aria-pressed="${mode === 'builtin'}" ${builtinAvailable ? '' : 'disabled'}>内置服务</button>
+        <button class="seg-btn ${mode === 'remote' ? 'active' : ''}" type="button" data-server-mode="remote"
+          aria-pressed="${mode === 'remote'}">远程服务</button>
+      </div>
+      <p class="setting-hint">${builtinAvailable
+        ? '内置服务在平板上直接运行，开箱即用；远程服务连接局域网里的电脑。'
+        : '当前环境没有内置服务（浏览器预览，或未开启 ghostNode 的构建），只能连接远程服务。'}</p>
     </section>
+
+    ${mode === 'builtin' ? builtinHtml(builtinAvailable) : remoteHtml(settings, hasToken, masked)}
 
     <section class="setting-group">
       <h3 class="setting-group-title">状态</h3>
       <div class="connection-status">
         <span class="status-pill ${stateClass}" id="conn-text">${escapeHtml(label)}</span>
-        <span class="status-meta">AstrBot 由服务端托管</span>
+        <span class="status-meta">${mode === 'builtin' ? '内置服务由平板托管' : 'AstrBot 由服务端托管'}</span>
       </div>
     </section>`;
 }
 
 export function bindConnection(root, { actions, toast, rerender }) {
+  for (const button of root.querySelectorAll('[data-server-mode]')) {
+    button.addEventListener('click', () => {
+      if (button.disabled) return;
+      const mode = button.getAttribute('data-server-mode');
+      if (button.classList.contains('active')) return;
+      actions.updateSettings({ serverMode: mode });
+      actions.reconnect?.();
+      toast(mode === 'builtin' ? '已切换到内置服务' : '已切换到远程服务');
+      rerender?.();
+    });
+  }
+
+  root.querySelector('#reconnect-now')?.addEventListener('click', () => {
+    actions.reconnect?.();
+    toast('正在重新连接内置服务');
+  });
+
   const addressInput = root.querySelector('#ws-url');
   const tokenInput = root.querySelector('#ws-token');
+  if (!addressInput) return;
+
   const savedRow = root.querySelector('#token-saved');
   const editRow = root.querySelector('#token-edit');
   const cancelBtn = root.querySelector('#token-cancel');

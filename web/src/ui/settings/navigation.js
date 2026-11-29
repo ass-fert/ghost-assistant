@@ -42,8 +42,11 @@ export function summaryOf(id, {
   devLocked = true,
 } = {}) {
   switch (id) {
-    case 'connection':
-      return `${CONNECTION_LABELS[connection] ?? connection} · ${hostOf(settings.wsUrl)}`;
+    case 'connection': {
+      const state = CONNECTION_LABELS[connection] ?? connection;
+      if (settings.serverMode === 'builtin') return `${state} · 内置服务`;
+      return `${state} · ${hostOf(settings.wsUrl)}`;
+    }
     case 'assistant': {
       const speech = settings.autoSpeak ? '自动播报' : '仅字幕';
       const quiet = settings.quietHours ? ` · 免打扰 ${settings.quietHours}` : '';

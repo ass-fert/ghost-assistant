@@ -231,7 +231,15 @@ let fallbackTried = false;
 let handleDownlink = () => {};
 
 client = new BridgeClient({
-  getUrl: () => buildWsUrl(store.get().settings),
+  getUrl: () => {
+    const { settings } = store.get();
+    // 内置服务：地址由外壳托管（含一次性令牌），不走用户填的 wsUrl
+    if (settings.serverMode === 'builtin') {
+      const builtin = platform.builtinServer?.url?.();
+      if (builtin) return builtin;
+    }
+    return buildWsUrl(settings);
+  },
   timing: timingOf(settings),
   onStatus: (status) => {
     const was = store.get().connection;
@@ -247,8 +255,9 @@ client = new BridgeClient({
       ui.toast('连接中断，正在重连', 'warn');
       store.set({ dialog: DIALOG.IDLE });
     }
-    // 模拟器环境 10.0.2.2 偶发不可达时，回退到 adb reverse 的 127.0.0.1
-    if (status === 'offline' && !fallbackTried && store.get().settings.wsUrl.includes('10.0.2.2')) {
+    // 模拟器环境 10.0.2.2 偶发不可达时，回退到 adb reverse 的 127.0.0.1（只对远程模式有意义）
+    if (status === 'offline' && !fallbackTried && store.get().settings.serverMode !== 'builtin'
+      && store.get().settings.wsUrl.includes('10.0.2.2')) {
       fallbackTried = true;
       const next = store.get().settings.wsUrl.replace('10.0.2.2', '127.0.0.1');
       setTimeout(() => actions.updateSettings({ wsUrl: next }), 300);

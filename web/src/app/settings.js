@@ -11,10 +11,16 @@ export const SETTINGS_KEY = 'ghost.settings.v1';
 export const IMPORTED_MODELS_KEY = 'ghost.models.v1';
 const MODEL_DEFAULT_KEY = 'ghost.modelDefault.v2';
 
-/** 首次启动的默认连接：地址与令牌分开，令牌不再拼进地址。 */
+/**
+ * 首次启动的默认连接。
+ * 有内置服务的构建（-PghostNode=on）默认走内置，零配置；否则回落到远程并带上默认地址。
+ * 地址与令牌仍然分开保存，令牌不再拼进地址。
+ */
 function defaultConnection(platform) {
+  const hasBuiltin = Boolean(platform?.builtinServer?.available?.());
+  if (hasBuiltin) return { wsUrl: '', wsToken: '', serverMode: 'builtin' };
   const injected = platform?.defaultWsUrl?.();
-  return splitWsUrl(injected || `ws://${serviceHost()}:8899/ws?token=ghost-demo`);
+  return { ...splitWsUrl(injected || `ws://${serviceHost()}:8899/ws?token=ghost-demo`), serverMode: 'remote' };
 }
 
 function readJson(key, fallback) {
@@ -31,11 +37,19 @@ export function loadSettings(platform) {
   const defaults = defaultConnection(platform);
   // v2 → v3 迁移：旧数据把 token 拼在 wsUrl 里，读取时拆开；新字段缺失时补默认值
   const legacy = splitWsUrl(stored.wsUrl);
+  const wsUrl = legacy.wsUrl || defaults.wsUrl;
+  // 老用户（存过地址）默认仍是远程，避免升级后悄悄改用内置服务
+  const legacyMode = stored.serverMode === 'builtin' || stored.serverMode === 'remote'
+    ? stored.serverMode
+    : (stored.wsUrl || legacy.wsUrl ? 'remote' : defaults.serverMode);
   const settings = normalizeSettings({
     ...stored,
-    wsUrl: legacy.wsUrl || defaults.wsUrl,
+    serverMode: legacyMode,
+    wsUrl,
     wsToken: stored.wsToken || legacy.wsToken || defaults.wsToken,
   });
+  // 没有内置能力的构建不能停留在 builtin，否则会去连一个空地址
+  if (!platform?.builtinServer?.available?.()) settings.serverMode = 'remote';
 
   for (const model of readJson(IMPORTED_MODELS_KEY, [])) {
     if (model?.id) registerModel(model);

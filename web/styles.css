@@ -725,6 +725,40 @@ input[type="range"]::-moz-range-thumb {
 .setting-field.token-saved { border-top: none; }
 .token-saved .setting-label small { color: var(--ink-3); }
 .conn-save { margin-top: 10px; }
+/* 服务来源：内置 / 远程 二选一 */
+.seg-options {
+  display: flex;
+  gap: 6px;
+  padding: 4px;
+  border-radius: 12px;
+  background: rgba(23, 22, 30, 0.05);
+}
+.seg-btn {
+  flex: 1 1 0;
+  height: 34px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ink-2, var(--ink-3));
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease;
+}
+.seg-btn.active {
+  background: #fff;
+  color: var(--ink-1, #17161e);
+  box-shadow: 0 1px 3px rgba(23, 22, 30, 0.12);
+}
+.seg-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.setting-hint { margin: 8px 0 0; font-size: 10.5px; line-height: 1.6; color: var(--ink-3); }
+.conn-code {
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 11px;
+  padding: 3px 7px;
+  border-radius: 6px;
+  background: rgba(23, 22, 30, 0.06);
+}
 .link-btn {
   border: 0;
   background: none;

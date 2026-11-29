@@ -14,6 +14,12 @@ export function createBrowserPlatform() {
     defaultWsUrl: () => '',
     appVersion: () => '',
 
+    /** 浏览器里没有内置服务，连接方式只能是远程。 */
+    builtinServer: {
+      available: () => false,
+      url: () => '',
+    },
+
     setSpeaking: noop,
     setEmotion: noop,
     setParam: noop,

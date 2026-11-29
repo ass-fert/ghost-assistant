@@ -11,6 +11,7 @@ import {
   fieldOf,
   formatTimeRange,
   labelOfOption,
+  normalizeSettings,
   parseTimeRange,
   sectionsOf,
   sectionsOfGroup,
@@ -44,13 +45,33 @@ const REMOVED_KEYS = [
   'heartbeatMs', 'watchdogMs', 'lineGapMs', 'rawRetentionDays', 'aggregateRetentionDays', 'pruneOnStart',
 ];
 
-test('设置 v3：18 项日常 + 3 项开发者', () => {
+test('设置 v3：19 项日常 + 3 项开发者', () => {
   assert.equal(SETTINGS_VERSION, 3);
   const basic = sectionsOf('basic').flatMap((section) => section.fields);
   const developer = sectionsOf('developer').flatMap((section) => section.fields);
-  assert.equal(basic.length, 18);
+  assert.equal(basic.length, 19);
   assert.equal(developer.length, 3);
-  assert.equal(SETTING_FIELDS.length, 21);
+  assert.equal(SETTING_FIELDS.length, 22);
+});
+
+test('服务来源：内置 / 远程二选一，非法值回落远程', () => {
+  const field = fieldOf('serverMode');
+  assert.equal(field.type, 'select');
+  assert.deepEqual(field.options.map((option) => option.value), ['builtin', 'remote']);
+  assert.equal(defaultSettings().serverMode, 'remote');
+  assert.equal(normalizeSettings({ serverMode: 'builtin' }).serverMode, 'builtin');
+  assert.equal(normalizeSettings({ serverMode: 'bogus' }).serverMode, 'remote');
+});
+
+test('连接摘要区分内置服务与远程地址', () => {
+  assert.equal(
+    summaryOf('connection', { settings: { serverMode: 'builtin', wsUrl: '' }, connection: 'online' }),
+    '已连接 · 内置服务',
+  );
+  assert.equal(
+    summaryOf('connection', { settings: { serverMode: 'remote', wsUrl: 'ws://192.168.1.10:8899/ws' }, connection: 'offline' }),
+    '未连接 · 192.168.1.10:8899',
+  );
 });
 
 test('设置 v3：纯实现细节字段全部移除', () => {

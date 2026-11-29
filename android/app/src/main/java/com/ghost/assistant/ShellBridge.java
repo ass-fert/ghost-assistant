@@ -31,10 +31,21 @@ public class ShellBridge {
         String saved = prefs.getString("ws_url", null);
         // 用户显式保存过的地址优先；没保存过才用内置服务，保证老安装的配置不被覆盖
         if (saved != null && !saved.isEmpty()) return saved;
-        if (BuildConfig.GHOST_NODE && NodeRunner.isAvailable()) {
-            return "ws://127.0.0.1:8899/ws?token=" + NodeRunner.token(host);
-        }
+        if (hasBuiltinServer()) return builtinWsUrl();
         return "ws://10.0.2.2:8899/ws?token=ghost-demo";
+    }
+
+    /** 是否有内置 Node 服务：需要 -PghostNode=on 构建，且 libnode 加载成功。 */
+    @JavascriptInterface
+    public boolean hasBuiltinServer() {
+        return BuildConfig.GHOST_NODE && NodeRunner.isAvailable();
+    }
+
+    /** 内置服务的接入地址（令牌首次启动随机生成，保存在本机）。 */
+    @JavascriptInterface
+    public String builtinWsUrl() {
+        if (!hasBuiltinServer()) return "";
+        return "ws://127.0.0.1:8899/ws?token=" + NodeRunner.token(host);
     }
 
     @JavascriptInterface

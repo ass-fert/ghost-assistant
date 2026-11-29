@@ -49,6 +49,10 @@ export const SETTING_SECTIONS = Object.freeze([
     group: 'connection',
     hint: '平板通过 WebSocket 连到服务端；令牌与地址分开保存，界面只显示令牌尾号。',
     fields: [
+      selectField('serverMode', '服务来源', '内置服务由平板自己托管；远程服务连接局域网里的电脑', 'remote', [
+        ['builtin', '内置服务'],
+        ['remote', '远程服务'],
+      ]),
       textField('wsUrl', '服务器地址', '不含令牌，形如 ws://192.168.1.10:8899/ws', ''),
       textField('wsToken', '访问令牌', '保存在本机；留空表示不修改，界面只显示尾号', ''),
     ],
