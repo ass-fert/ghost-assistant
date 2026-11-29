@@ -6,14 +6,14 @@ name: android-node
 # 仓库的 release 产物（官方 v18.20.4、社区 v22.23.2）都是 4 KB 对齐，不能直接进 16 KB 的 APK。
 # 这条 workflow 是唯一可信来源，产物带 checksum，按 ref 缓存。
 #
-# 第一次跑可能需要按日志微调（NDK 版本、patch 与 Node 版本的兼容性），
-# 因此默认 workflow_dispatch，不挂在日常 CI 上。
+# 注意：默认值放在 env 里而不是只写 inputs 默认值——push 触发时 inputs.* 全是空，
+# 只用 inputs 默认值会装成 `ndk;` 这种空参数。
 
 on:
   workflow_dispatch:
     inputs:
       source_repo:
-        description: nodejs-mobile 源码仓库（owner/repo，供 actions/checkout 使用）
+        description: nodejs-mobile 源码仓库（owner/repo）
         required: false
         default: OpenFlun/nodejs-mobile
       source_ref:
@@ -40,9 +40,17 @@ on:
 permissions:
   contents: read
 
+env:
+  SOURCE_REPO: ${{ inputs.source_repo || 'OpenFlun/nodejs-mobile' }}
+  SOURCE_REF: ${{ inputs.source_ref || 'v22.23.2' }}
+  NDK_VERSION: ${{ inputs.ndk_version || '27.2.12479018' }}
+  API_LEVEL: ${{ inputs.api_level || '30' }}
+  TARGET_ARCH: ${{ inputs.arch || 'arm64' }}
+
 jobs:
   build:
-    runs-on: ubuntu-24.04
+    # 22.04 自带的 python3.10 在 android-configure 的白名单里；24.04 只有 3.12，会被拒绝执行
+    runs-on: ubuntu-22.04
     timeout-minutes: 120
     steps:
       - name: 检出本仓库（用它的对齐门禁）
@@ -51,8 +59,8 @@ jobs:
       - name: 检出 nodejs-mobile 源码
         uses: actions/checkout@v4
         with:
-          repository: ${{ inputs.source_repo }}
-          ref: ${{ inputs.source_ref }}
+          repository: ${{ env.SOURCE_REPO }}
+          ref: ${{ env.SOURCE_REF }}
           path: nodejs-mobile
           fetch-depth: 1
 
@@ -64,37 +72,42 @@ jobs:
         uses: actions/cache@v4
         with:
           path: |
-            nodejs-mobile/out_android
             nodejs-mobile/out
-          key: libnode-${{ inputs.source_ref }}-${{ inputs.ndk_version }}-${{ inputs.arch }}-${{ inputs.api_level }}
+            nodejs-mobile/out_android
+          key: libnode-${{ env.SOURCE_REF }}-${{ env.NDK_VERSION }}-${{ env.TARGET_ARCH }}-${{ env.API_LEVEL }}
 
       - name: 安装构建依赖
         run: |
+          set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y build-essential python3 gcc-multilib g++-multilib
-          echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT}"
+          python3 --version
           df -h /
 
       - name: 安装 NDK
         run: |
-          yes | "${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-          "${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" "ndk;${{ inputs.ndk_version }}"
-          ls "${ANDROID_SDK_ROOT}/ndk"
+          set -euo pipefail
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          SDKMGR="$(find "$SDK/cmdline-tools" -type f -name sdkmanager 2>/dev/null | sort | tail -n1)"
+          if [ -z "$SDKMGR" ]; then echo "::error::找不到 sdkmanager（SDK=$SDK）"; exit 1; fi
+          echo "sdkmanager=$SDKMGR"
+          yes | "$SDKMGR" --licenses > /dev/null 2>&1 || true
+          "$SDKMGR" "ndk;${NDK_VERSION}"
+          ls "$SDK/ndk"
 
       - name: 编译 libnode.so
         working-directory: nodejs-mobile
         env:
-          API: ${{ inputs.api_level }}
-          ARCH: ${{ inputs.arch }}
-          NDK_VERSION: ${{ inputs.ndk_version }}
           # NDK 27 起 clang 默认 max-page-size=16384；显式再加一遍，防止工具链回退。
           LDFLAGS: -Wl,-z,max-page-size=16384
         run: |
           set -euo pipefail
-          export NDK="$ANDROID_SDK_ROOT/ndk/${NDK_VERSION}"
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          export ANDROID_NDK="$SDK/ndk/${NDK_VERSION}"
+          test -d "$ANDROID_NDK" || { echo "::error::NDK 不存在：$ANDROID_NDK"; exit 1; }
           test -x ./android-configure || { echo "::error::源码里没有 android-configure"; exit 1; }
           # 官方文档里的 tools/android_build.sh 在部分 fork 里不存在，统一走 configure + make
-          source ./android-configure "$NDK" "$API" "$ARCH"
+          source ./android-configure "$ANDROID_NDK" "$API_LEVEL" "$TARGET_ARCH"
           make -j"$(nproc)"
           find out -name 'libnode.so' -printf '%p %s bytes\n'
 
@@ -103,25 +116,23 @@ jobs:
           set -euo pipefail
           mapfile -t libs < <(find nodejs-mobile -name libnode.so -not -path '*/node_modules/*' -print)
           if [ "${#libs[@]}" -eq 0 ]; then
-            echo "::error::没有找到 libnode.so，构建脚本输出路径可能变了"
+            echo "::error::没有找到 libnode.so，构建输出路径可能变了"
             exit 1
           fi
           printf '%s\n' "${libs[@]}"
           node tools/elf-align.mjs --require 16384 "${libs[@]}"
 
       - name: 打包产物
-        env:
-          NDK_VERSION: ${{ inputs.ndk_version }}
         run: |
           set -euo pipefail
-          ARCH="${{ inputs.arch }}"
-          case "$ARCH" in
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          case "$TARGET_ARCH" in
             arm64) ABI=arm64-v8a ;;
             x86_64) ABI=x86_64 ;;
-            *) echo "::error::未知架构 $ARCH"; exit 1 ;;
+            *) echo "::error::未知架构 $TARGET_ARCH"; exit 1 ;;
           esac
           SRC="$(find nodejs-mobile -name libnode.so -not -path '*/node_modules/*' | head -n 1)"
-          STRIP="$ANDROID_SDK_ROOT/ndk/${NDK_VERSION}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
+          STRIP="$SDK/ndk/${NDK_VERSION}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
           mkdir -p "dist/libnode/${ABI}" dist/libnode/include/node
           cp "$SRC" "dist/libnode/${ABI}/libnode.so"
           "$STRIP" --strip-unneeded "dist/libnode/${ABI}/libnode.so"
@@ -129,8 +140,7 @@ jobs:
           cp nodejs-mobile/deps/v8/include/*.h dist/libnode/include/node/ 2>/dev/null || true
           cp nodejs-mobile/deps/uv/include/*.h dist/libnode/include/node/ 2>/dev/null || true
           printf 'source=%s\nref=%s\nndk=%s\napi=%s\nabi=%s\n' \
-            "${{ inputs.source_repo }}" "${{ inputs.source_ref }}" \
-            "${{ inputs.ndk_version }}" "${{ inputs.api_level }}" "$ABI" > dist/libnode/BUILD-INFO.txt
+            "$SOURCE_REPO" "$SOURCE_REF" "$NDK_VERSION" "$API_LEVEL" "$ABI" > dist/libnode/BUILD-INFO.txt
           (cd dist && find . -type f -exec sha256sum {} \; | sort) > dist/libnode/SHA256SUMS.txt
           cat dist/libnode/BUILD-INFO.txt
           cat dist/libnode/SHA256SUMS.txt
@@ -140,7 +150,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: libnode-${{ inputs.arch }}-${{ inputs.source_ref }}
+          name: libnode-${{ env.TARGET_ARCH }}-${{ env.SOURCE_REF }}
           path: dist/libnode
           if-no-files-found: error
           retention-days: 30
