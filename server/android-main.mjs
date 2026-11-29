@@ -12,7 +12,6 @@
  */
 import { readFileSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { loadConfig } from './config.mjs';
 import { createApp } from './app.mjs';
 
@@ -190,8 +189,19 @@ async function main() {
   await wireShutdown({ app });
 }
 
-const invokedDirectly = Boolean(process.argv[1]) && import.meta.url === pathToFileURL(process.argv[1]).href;
-if (invokedDirectly) {
+/**
+ * 是否作为入口脚本运行。
+ * 不能只比 pathToFileURL(argv[1])：nodejs-mobile 传进来的 argv[1] 可能是相对路径或带软链，
+ * 判断失败会「静默退出、退出码 0」，设备上极难排查。用文件名判断更稳。
+ */
+function invokedAsEntry(argv = process.argv) {
+  const script = String(argv[1] ?? '');
+  if (!script) return false;
+  const base = script.split(/[\\/]/).pop();
+  return base === 'android-main.mjs';
+}
+
+if (invokedAsEntry()) {
   main().catch((error) => {
     console.error(error?.message ?? error);
     process.exitCode = 1;

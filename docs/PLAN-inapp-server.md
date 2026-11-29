@@ -1,9 +1,8 @@
 # 方案 A：把 Node 服务端搬进 APK
 
-> 状态：**M0 运行时已打通**——CI 产出 16 KB `libnode.so`，JNI 启动器、`NodeRunner`、Gradle 门禁
-> 与 `assembleDebug -PghostNode=on` 全部实测通过（APK 88.6 MB，`zipalign -c -P 16` 通过）；
-> 剩下真机/模拟器上的运行验证。JS 侧（回环监听 + 启动入口）已有单测。
-> 目标：平板端不再需要填写「服务器地址 + 令牌」，开箱即用；桌面 `npm start` 模式不回归。
+> 状态：**M0 已在模拟器上跑通**——CI 产出 16 KB `libnode.so`，APK 内 Node 线程启动、
+> `[ghost] READY` 正常，WebView 零配置连接 `127.0.0.1:8899`，设置里可切换「内置 / 远程」。
+> 桌面 `npm start` 模式不回归（boundary / lint / 179 单元 / 41 集成全绿）。
 
 ## 1. 一句话结论
 
@@ -177,15 +176,29 @@ M0 剩余（需要在 CI 产物落地后做，避免对着假二进制写代码�
 
 | 项 | 结果 |
 | --- | --- |
-| `android-node` workflow | success（`libnode-arm64-v22.23.2`，24.1 MB 压缩 / 78 MB 解压） |
+| `android-node` workflow | success（`libnode-arm64-v22.23.2` 24.1 MB / `libnode-x86_64-v22.23.2` 25.3 MB） |
 | `libnode.so` | Node 22.23.2、`--with-intl=none`、p_align 全部 `0x4000` |
 | `libghostnode.so` | 链接 `libnode.so`，导出 `Java_com_ghost_assistant_NodeRunner_nativeStart`，`0x4000` |
-| `assembleDebug -PghostNode=on` | success，APK 88.6 MB（arm64 单 ABI） |
+| `assembleDebug -PghostNode=on` | success，双 ABI APK 170.1 MB |
 | `zipalign -c -P 16` | Verification succesful |
-| `npm test` | 177 单元 / 41 集成 / boundary 0 循环 |
+| **模拟器运行（API 37 / x86_64）** | `[ghost] READY {"store":"sqlite","node":"v22.23.2","intl":"no"}`，`[bridge] client connected (1)`，界面「已连接」 |
+| 健康检查（adb forward） | `{"ok":true,"clients":1,"devices":7}` |
+| 设置 → 连接 | 服务来源 = 内置服务，地址 `127.0.0.1:8899`，令牌「已托管」，无需输入 |
+| `npm test` | 179 单元 / 41 集成 / boundary 0 循环 |
+
+![内置服务连接页](screenshots/23-inapp-builtin.png)
+
+两个设备期才暴露的坑，已修：
+
+1. **入口判断**：`pathToFileURL(argv[1]) === import.meta.url` 在设备上不成立，`main()` 根本没执行，
+   Node 静默退出（code 0、无日志）。改成按文件名判断，并在原生侧打印完整 argv。
+2. **assets 不更新**：`NodeRunner` 只用 versionName 判断是否重拷，`adb install -r` 同版本覆盖时
+   设备上继续跑旧代码。版本戳补上 `lastUpdateTime`。
 
 已知限制：workflow 打包头文件时只拷了 `*.h`，缺 `cppgc/`、`libplatform/` 子目录；
-当前启动器不需要它们，若以后要用 `node.h` 的完整 API，需要把打包改成 `cp -r` 并重跑。 
+当前启动器不需要它们，若以后要用 `node.h` 的完整 API，需要把打包改成 `cp -r` 并重跑。
+另：`--with-intl=none` 让 `Intl` 不可用（READY 里 `intl:"no"`），服务端两处 locale 调用
+（后台时间戳、市场排序）实测未抛错，排序退化为码位序。 
 
 ## 8. 风险
 

@@ -66,6 +66,10 @@ void* NodeThread(void* /*arg*/) {
   for (std::string& arg : g_args) argv.push_back(const_cast<char*>(arg.c_str()));
   argv.push_back(nullptr);
 
+  // 自检：确认 stdout 已经接上 logcat（Node 的 console.log 走 fd 1）
+  const char probe[] = "stdout -> logcat ok\n";
+  ::write(STDOUT_FILENO, probe, sizeof(probe) - 1);
+
   LOGI("node starting: %s", argc > 2 ? g_args[2].c_str() : "(no script)");
   const int code = node::Start(argc, argv.data());
   LOGE("node exited with code %d", code);
@@ -135,6 +139,9 @@ Java_com_ghost_assistant_NodeRunner_nativeStart(JNIEnv* env, jclass /*clazz*/, j
     env->DeleteLocalRef(item);
   }
   if (g_args.empty() || g_args[0].empty()) g_args.insert(g_args.begin(), "node");
+  for (size_t i = 0; i < g_args.size(); ++i) {
+    LOGI("argv[%zu]=%s", i, g_args[i].c_str());
+  }
 
   RedirectStdioToLogcat();
 

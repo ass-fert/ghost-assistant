@@ -155,10 +155,16 @@ public final class NodeRunner {
         prefs.edit().putString(KEY_PROJECT_VERSION, wantVersion).apply();
     }
 
+    /**
+     * 版本戳：包名版本 + 安装时间。
+     * 只用 versionName 不够——用 `adb install -r` 覆盖安装（版本号不变）时不会重新同步 assets，
+     * 设备上会继续跑旧的服务端代码。
+     */
     private static String versionStamp(Context context) {
         try {
-            return context.getPackageManager().getPackageInfo(context.getPackageName(), 0).versionName
-                    + "/" + BuildConfig.VERSION_CODE;
+            android.content.pm.PackageInfo info =
+                    context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
+            return info.versionName + "/" + info.getLongVersionCode() + "/" + info.lastUpdateTime;
         } catch (Exception error) {
             return "unknown";
         }
