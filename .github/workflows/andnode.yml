@@ -6,8 +6,12 @@ name: android-node
 # 仓库的 release 产物（官方 v18.20.4、社区 v22.23.2）都是 4 KB 对齐，不能直接进 16 KB 的 APK。
 # 这条 workflow 是唯一可信来源，产物带 checksum，按 ref 缓存。
 #
-# 注意：默认值放在 env 里而不是只写 inputs 默认值——push 触发时 inputs.* 全是空，
+# 注意：默认值放在 env 里而不是只写 inputs 默认值——手动触发时 inputs.* 都可能为空，
 # 只用 inputs 默认值会装成 `ndk;` 这种空参数。
+#
+# 只在手动触发时运行：这是 1.5～2 小时的重型交叉编译，不能挂 push 触发。
+# 曾经挂过 push + paths 自测，但 GitHub 对 tag push 不评估 paths 过滤，
+# 于是每次发 Release（打 v* tag）都会白跑一次双架构 libnode，第二次直接撞 120 分钟超时被取消。
 
 on:
   workflow_dispatch:
@@ -32,10 +36,6 @@ on:
         description: 目标架构（arm64 / x86_64；release 只带 arm64）
         required: false
         default: arm64
-  # 改这条 workflow 本身时自动跑一次：既是自测，也省掉手动 dispatch 所需的 Actions 写权限
-  push:
-    paths:
-      - .github/workflows/andnode.yml
 
 permissions:
   contents: read
@@ -51,12 +51,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # dispatch 只跑指定架构；push（改 workflow 自测）时两个架构都产，
-        # 这样真机（arm64）与模拟器（x86_64）各有一份产物。
+        # 手动 dispatch 一次只产一个架构；要 arm64 + x86_64 就分别触发两次。
         arch: ${{ github.event_name == 'workflow_dispatch' && fromJSON(format('["{0}"]', inputs.arch)) || fromJSON('["arm64","x86_64"]') }}
     # 22.04 自带的 python3.10 在 android-configure 的白名单里；24.04 只有 3.12，会被拒绝执行
     runs-on: ubuntu-22.04
-    timeout-minutes: 120
+    timeout-minutes: 180
     env:
       TARGET_ARCH: ${{ matrix.arch }}
     steps:

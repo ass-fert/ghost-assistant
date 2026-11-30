@@ -7,7 +7,8 @@ on:
   workflow_dispatch:
   push:
     tags:
-      - 'v*'
+      # 只对 Windows 发布 tag 自动构建；Android 的 v*-android tag 不应触发这条流水线
+      - 'v*-win'
 
 permissions:
   contents: read
