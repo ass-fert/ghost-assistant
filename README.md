@@ -1,5 +1,7 @@
 # 幽灵 · AI 管家（产品化开发线 v0.5 · Android 0.5.0 / Windows 桌面版 0.5.0）
 
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+
 依据《Live2D AI 管家平板端 · 模块化开发步骤指南》与《API 规范》实现。
 v0.4 进入产品化改造，重点不在加功能，而在把「能演示」变成「能交付」：
 
@@ -626,9 +628,33 @@ unit 只允许写 `/var/lib/ghost` 与 `/var/lib/ghost-market`，其余走 `Prot
 - 模型为「缘」（用户提供）；正式发布请确认素材授权，替换模型改 `web/src/core/models.js`。
 - Cubism Native SDK 文件受 Live2D 授权约束，仅可在已获授权的范围内使用与分发。
 
+## 10. 许可证
+
+本项目**自有代码**（`web/`、`server/`、`desktop/`、`tools/`、`docs/`，以及根目录脚本与构建配置）
+采用 **Apache License 2.0**，见 [LICENSE](LICENSE)；第三方组件保留各自许可证，完整归属见 [NOTICE](NOTICE)。
+
+| 组件 | 位置 | 许可证 |
+| --- | --- | --- |
+| 本项目自有代码 | `web/` `server/` `desktop/` `tools/` `docs/` | Apache-2.0 |
+| AstrBot 4.29.4 | `vendor/astrbot/`（源码内嵌） | AGPL-3.0-or-later |
+| Live2D Cubism SDK / Web 运行时 | `android/third_party/cubism/`、`web/vendor/{core5,live2dcubismcore,cubism4}.min.js` | Live2D 专有许可（非开源） |
+| PixiJS 6.5.10 | `web/vendor/pixi.min.js` | MIT |
+| ws | `node_modules/ws`（npm 安装） | MIT |
+| WebView2 SDK | 构建时下载，随安装包分发 Runtime DLL | Microsoft 许可 |
+| 角色模型素材 / 截图 / 示例插件 | `web/live2d/`、`docs/screenshots/`、`market/packages/` | 作者提供，不在 Apache-2.0 范围内 |
+
+要注意的边界：
+
+- **AstrBot 是 AGPL**：分发包含 `vendor/astrbot/` 的二进制或镜像时，需要同时满足 AGPL 的源码提供与许可证保留义务；
+- **Live2D SDK 与角色模型不是开源素材**：`android/third_party/cubism/`、`web/vendor/` 里的 Live2D 文件与 `web/live2d/` 的「缘」都受各自授权约束，对外分发/商用前请自行确认；
+- 如果只想以 Apache-2.0 复用本项目代码，可以移除 `vendor/astrbot/`、`android/third_party/cubism/`、`web/live2d/`
+  与 `web/vendor/` 中的第三方文件后再分发（此时 AstrBot 能力与内置形象不可用）；
+- 欢迎贡献：开发、测试与提交约定见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
 ---
 
 模型素材版权归原作者；试用模型仅用于本地联调，请勿随产品分发。
+
 
 
 

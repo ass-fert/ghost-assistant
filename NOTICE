@@ -1,0 +1,45 @@
+幽灵 · AI 管家 (Ghost Assistant)
+Copyright 2026 ass-fert
+
+This repository is licensed under the Apache License, Version 2.0 (see LICENSE),
+except for the third-party material listed below. Each component remains under
+its own license and is included for attribution.
+
+1. AstrBot 4.29.4
+   Copyright AstrBotDevs contributors
+   License: GNU Affero General Public License v3.0 or later (AGPL-3.0-or-later)
+   Location: vendor/astrbot/ (full source and license text are included)
+   Upstream: https://github.com/AstrBotDevs/AstrBot
+
+2. Live2D Cubism SDK (Native Core / Framework) and Cubism Web runtime
+   Copyright Live2D Inc.
+   License: Live2D Proprietary Software License (not an open-source license)
+   Locations: android/third_party/cubism/Core/LICENSE.md,
+              android/third_party/cubism/Framework/LICENSE.md,
+              web/vendor/core5.min.js,
+              web/vendor/live2dcubismcore.min.js,
+              web/vendor/cubism4.min.js
+   Use and redistribution are limited to the terms of the Live2D license.
+
+3. PixiJS 6.5.10
+   License: MIT
+   Location: web/vendor/pixi.min.js
+
+4. ws (Node.js WebSocket library)
+   License: MIT
+   Installed via npm (node_modules/ws); see node_modules/ws/LICENSE
+
+5. Microsoft Edge WebView2 SDK
+   Copyright Microsoft Corporation
+   License: Microsoft terms for the WebView2 SDK
+   Downloaded at build time and redistributed as WebView2Loader.dll and
+   Microsoft.Web.WebView2.*.dll; no SDK source is included in this repository.
+
+6. Character model assets under web/live2d/, screenshots under docs/screenshots/
+   and the sample market plugin are provided by the project owner for
+   demonstration. They are not covered by the Apache-2.0 license of this
+   repository; confirm the rights before redistributing them.
+
+The Apache-2.0 license in LICENSE applies to the original source code of this
+project (web/, server/, desktop/, tools/, docs/) unless a file states otherwise.
+Files from the components above keep their own licenses.

@@ -96,7 +96,9 @@ server/devices/index.mjs   server/kernel/index.mjs
 - 唯一集成点是 `server/astrbot/`：`vendor.mjs` 负责路径与完整性检查，`installer` /
   `supervisor` 通过 `PYTHONPATH=vendor/astrbot` 启动它；
 - 升级时整目录替换，并同步 `requirements.txt` / `VERSION` / `SOURCE.json`，见
-  `vendor/astrbot/README.md`。
+  `vendor/astrbot/README.md`；
+- 许可证独立：本项目自有代码是 Apache-2.0（根目录 `LICENSE`），`vendor/astrbot/` 仍是
+  AGPL-3.0-or-later，Live2D SDK 与角色模型素材保留各自授权；完整归属见 `NOTICE`。
 
 跨模块引用示例：
 

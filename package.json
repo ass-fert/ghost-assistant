@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "description": "幽灵 · AI 管家：平板端 AI 助手（Web UI + Android 原生渲染 + Node 服务端）",
-  "license": "UNLICENSED",
+  "license": "Apache-2.0",
   "engines": {
     "node": ">=22.5.0"
   },
