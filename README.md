@@ -80,7 +80,14 @@ $env:GHOST_ENV="production"; $env:TOKEN="<随机 48 位>"; $env:ADMIN_PASSWORD="
 
 ### Android 安装包
 
-下载：[Releases · Android 0.5.0](https://github.com/ass-fert/ghost-assistant/releases/tag/v0.5.0-android)（APK + SHA-256，约 15 MB，客户端版）。
+下载：[Releases · Android 0.5.0](https://github.com/ass-fert/ghost-assistant/releases/tag/v0.5.0-android)（APK + SHA-256）。
+
+同一 Release 里有两个包，按需选：
+
+| 包 | 大小 | 说明 |
+| --- | --- | --- |
+| `ghost-assistant-0.5.0-release.apk` | 约 15 MB | **客户端版**：连电脑/局域网里的服务端（Windows 服务或 `npm start`） |
+| `ghost-assistant-0.5.0-inapp-astrbot-release.apk` | 约 332 MB | **完全体**：自带 Node 服务 + 进程内 AstrBot（Python 3.12），平板独立运行、不需要电脑 |
 
 ```bash
 # 构建产物路径（仓库不再跟踪二进制，需先执行 assembleRelease）
