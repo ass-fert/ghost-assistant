@@ -147,6 +147,8 @@ cd android
 
 ### Windows 安装包（本机服务）
 
+下载：[Releases · 最新 Windows 安装包](https://github.com/ass-fert/ghost-assistant/releases/latest)（setup.exe + SHA-256）。
+
 ```powershell
 npm run build:win
 # 产物：dist\ghost-assistant-0.5.0-win-x64-setup.exe（约 32 MB，安装后约 130 MB）

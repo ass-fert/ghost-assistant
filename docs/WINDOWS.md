@@ -5,6 +5,7 @@
 托盘程序只是可选的界面客户端。界面里的连接显示为「内置服务」，零配置、不暴露令牌。
 
 - 产物：`dist/ghost-assistant-<version>-win-x64-setup.exe`（约 32 MB，安装后约 130 MB）
+- 下载：[Releases · 最新 Windows 安装包](https://github.com/ass-fert/ghost-assistant/releases/latest)（含 SHA-256）
 - 系统：Windows 10 1809+ / Windows 11，x64
 - 运行时依赖：**WebView2 Runtime**（Win11 与较新的 Win10 自带；缺失时自动退回 Edge 应用窗口）。
   不需要安装 Node.js；只有用 AstrBot 时才需要 Python 3.12+ 与网络。
