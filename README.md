@@ -80,6 +80,8 @@ $env:GHOST_ENV="production"; $env:TOKEN="<随机 48 位>"; $env:ADMIN_PASSWORD="
 
 ### Android 安装包
 
+下载：[Releases · Android 0.5.0](https://github.com/ass-fert/ghost-assistant/releases/tag/v0.5.0-android)（APK + SHA-256，约 15 MB，客户端版）。
+
 ```bash
 # 构建产物路径（仓库不再跟踪二进制，需先执行 assembleRelease）
 dist/ghost-assistant-0.5.0-release.apk    # 约 15.1 MB，含 Cubism Native 与缘模型
@@ -149,7 +151,7 @@ cd android
 
 ### Windows 安装包（本机服务）
 
-下载：[Releases · 最新 Windows 安装包](https://github.com/ass-fert/ghost-assistant/releases/latest)（setup.exe + SHA-256）。
+下载：[Releases · Windows 0.5.0](https://github.com/ass-fert/ghost-assistant/releases/tag/v0.5.0-win)（setup.exe + SHA-256）。
 
 ```powershell
 npm run build:win
