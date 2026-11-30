@@ -53,6 +53,19 @@ export function createAndroidPlatform(shell = globalThis.GhostShell) {
       speak: (text, rate, voice) =>
         Boolean(call(shell, 'ttsSpeak', false, String(text ?? ''), Number(rate) || 1, String(voice ?? ''))),
       stop: () => call(shell, 'ttsStop', undefined),
+      /** 语音包装完后重新枚举音色；返回中文语音是否可用。 */
+      reload: () => Boolean(call(shell, 'ttsReloadVoices', false)),
+      /** 当前系统 TTS 引擎 {name,label}，用于设置面板显示语音包来源。 */
+      engine: () => {
+        try {
+          const info = JSON.parse(call(shell, 'ttsEngine', '{}'));
+          return info && typeof info === 'object' ? info : {};
+        } catch {
+          return {};
+        }
+      },
+      /** 打开系统语音包管理（安装语音数据 / TTS 设置）。 */
+      openVoiceData: () => Boolean(call(shell, 'openTtsVoiceData', false)),
     },
 
     /** 原生 VAD 回调：包住全局钩子，便于以后换实现而不改调用方。 */

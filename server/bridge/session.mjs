@@ -251,6 +251,16 @@ export function createSession(bridge, socket) {
       return;
     }
 
+    if (
+      message.type === 'tts_status'
+      || message.type === 'tts_config'
+      || message.type === 'tts_test'
+      || message.type === 'tts_synth'
+    ) {
+      handleTtsRequest(bridge, session, message);
+      return;
+    }
+
     if (message.type.startsWith('plugin_')) {
       handlePluginUpstream(bridge, session, message);
       return;
@@ -316,6 +326,53 @@ function handlePluginUpstream(bridge, session, message) {
     /* 忽略审计失败 */
   }
   session.send({ type: 'ack', of: message.type, ts: Date.now() });
+}
+
+/**
+ * 在线语音通道（平板 → 服务端）：
+ *   tts_status 查询（密钥只回尾号）、tts_config 写入、tts_test 试合成、
+ *   tts_synth 合成一句并回 base64 音频。
+ * 合成失败返回 ok=false，由平板自动回退本地音色，不在这里重试。
+ */
+async function handleTtsRequest(bridge, session, message) {
+  const requestId = String(message.requestId ?? '');
+  const reply = (ok, payload) => session.send({
+    type: message.type,
+    requestId,
+    ok,
+    ...(ok ? { data: payload } : { error: { message: String(payload?.message ?? payload ?? '请求失败') } }),
+  });
+
+  const agent = bridge.agent;
+  if (!agent?.ttsStatus) {
+    reply(false, '服务端语音合成不可用');
+    return;
+  }
+  try {
+    if (message.type === 'tts_status') {
+      reply(true, agent.ttsStatus());
+    } else if (message.type === 'tts_config') {
+      reply(true, agent.configureTts({
+        baseUrl: message.baseUrl,
+        model: message.model,
+        apiKey: message.apiKey,
+        clearKey: message.clearKey === true,
+      }));
+    } else if (message.type === 'tts_test') {
+      reply(true, await agent.testTts(message.voice));
+    } else {
+      const result = await agent.synthesize(message.text, message.voice);
+      reply(true, {
+        audio: result.audio.toString('base64'),
+        mime: result.mime,
+        voice: result.voice,
+        bytes: result.audio.length,
+      });
+    }
+  } catch (error) {
+    bridge.log('TTS 请求失败', error.message);
+    reply(false, error);
+  }
 }
 
 /**

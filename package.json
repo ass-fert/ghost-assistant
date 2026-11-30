@@ -19,6 +19,9 @@
     "test:integration": "node server/selftest.mjs",
     "smoke": "node tools/smoke.mjs",
     "device:selftest": "node tools/device-selftest.mjs",
+    "build:win": "node tools/build-win.mjs",
+    "build:win:stage": "node tools/build-win.mjs --stage-only",
+    "win:assets": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/make-win-assets.ps1",
     "verify": "npm test"
   },
   "dependencies": {

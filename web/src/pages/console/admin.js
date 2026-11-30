@@ -4,16 +4,53 @@
 import { h } from '../../shared/dom.js';
 import { serviceHost } from '../../shared/host.js';
 
+const HEALTH_TIMEOUT_MS = 3000;
+
+/** 探测后台健康接口；超时也当作「未启动」，避免状态永远停在「检查中」。 */
+async function checkHealth(base) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), HEALTH_TIMEOUT_MS);
+  try {
+    const response = await fetch(`${base}/api/health`, { signal: controller.signal, cache: 'no-store' });
+    return { ok: response.ok, status: response.status };
+  } catch {
+    return { ok: false, status: 0 };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function copyText(text) {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    /* 回退到 execCommand */
+  }
+  try {
+    const area = h('textarea', { readonly: '', style: 'position:fixed;opacity:0' });
+    area.value = text;
+    document.body.append(area);
+    area.select();
+    const ok = document.execCommand?.('copy') ?? false;
+    area.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
 export async function renderAdmin({ ui }, body) {
   const base = `http://${serviceHost()}:8090`;
+  const adminUrl = `${base}/admin`;
   const pane = h('div', { class: 'pane' });
   const status = h('span', { class: 'badge muted', text: '检查中…' });
-  fetch(`${base}/api/health`).then((r) => {
-    status.textContent = r.ok ? '在线' : `HTTP ${r.status}`;
-    status.className = `badge ${r.ok ? 'ok' : 'warn'}`;
-  }).catch(() => {
-    status.textContent = '未启动';
-    status.className = 'badge warn';
+
+  checkHealth(base).then((result) => {
+    status.textContent = result.ok ? '在线' : result.status ? `HTTP ${result.status}` : '未启动';
+    status.className = `badge ${result.ok ? 'ok' : 'warn'}`;
   });
 
   pane.append(
@@ -21,11 +58,11 @@ export async function renderAdmin({ ui }, body) {
       h('div', { class: 'pane-row' }, h('p', { class: 'pane-title', text: '局域网 Web 后台' }), status),
       h('p', { class: 'pane-note', text: '在同一局域网的浏览器打开下面的地址，使用管理员密码登录。' }),
       h('div', { class: 'pane-row' },
-        h('code', { class: 'badge muted', text: `${base}/admin` }),
+        h('code', { class: 'badge muted', text: adminUrl }),
         h('button', {
           class: 'mini-btn', type: 'button', text: '复制', onclick: async () => {
-            await navigator.clipboard?.writeText(`${base}/admin`);
-            ui?.toast('地址已复制');
+            const ok = await copyText(adminUrl);
+            ui?.toast(ok ? '地址已复制' : '复制失败，请手动选中地址', ok ? 'info' : 'warn');
           },
         }))),
     h('div', { class: 'chart-box' },

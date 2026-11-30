@@ -180,6 +180,14 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        // 用户可能刚从系统语音设置/安装器返回：重读音色并通知设置面板刷新列表
+        if (ttsEngine != null) ttsEngine.reloadVoices();
+        evaluateJsInPage("window.__ghostTtsVoicesChanged&&window.__ghostTtsVoicesChanged()");
+    }
+
+    @Override
     public void onBackPressed() {
         long now = System.currentTimeMillis();
         if (now - lastBackPressedAt < 2000L) {

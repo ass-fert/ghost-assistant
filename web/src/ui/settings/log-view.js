@@ -50,7 +50,7 @@ export function logPanelHtml() {
         </select>
       </div>
       <input class="text-input" id="log-filter" placeholder="过滤关键字" spellcheck="false" />
-      <div class="log-list" id="log-list"></div>
+      <div class="log-list" id="log-list" role="log" aria-label="运行日志"></div>
       <div class="setting-actions">
         <button class="btn" type="button" id="log-copy">复制诊断包</button>
         <button class="btn" type="button" id="log-clear">清空</button>
@@ -96,13 +96,19 @@ export function bindLogPanel(root, { logs, toast, appVersion = '', connection = 
     state.scope = scopeNode.value;
   }
 
-  function refreshList() {
+  function refreshList({ forceBottom = false } = {}) {
+    // 只有用户本来就贴在底部时才自动跟随新日志；向上翻看历史时不打断
+    const distance = listNode.scrollHeight - listNode.scrollTop - listNode.clientHeight;
+    const stick = !Number.isFinite(distance) || distance < 40;
     listNode.innerHTML = logEntriesHtml(logs.list(state));
+    if ((forceBottom || stick) && Number.isFinite(listNode.scrollHeight)) {
+      listNode.scrollTop = listNode.scrollHeight;
+    }
   }
 
-  function refreshAll() {
+  function refreshAll({ forceBottom = false } = {}) {
     refreshScopes();
-    refreshList();
+    refreshList({ forceBottom });
   }
 
   const unsubscribe = logs.subscribe(() => {
@@ -116,15 +122,15 @@ export function bindLogPanel(root, { logs, toast, appVersion = '', connection = 
 
   levelNode?.addEventListener('change', () => {
     state.level = levelNode.value;
-    refreshList();
+    refreshList({ forceBottom: true });
   });
   scopeNode?.addEventListener('change', () => {
     state.scope = scopeNode.value;
-    refreshList();
+    refreshList({ forceBottom: true });
   });
   filterNode?.addEventListener('input', () => {
     state.query = filterNode.value;
-    refreshList();
+    refreshList({ forceBottom: true });
   });
 
   root.querySelector?.('#log-copy')?.addEventListener('click', async () => {

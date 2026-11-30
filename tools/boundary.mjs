@@ -84,6 +84,7 @@ const PRIVATE_DIRS = [
 const FORBIDDEN_TARGETS = new Set([
   'web/src/main.js',
   'server/start.mjs',
+  'server/desktop.mjs',
   'server/android-main.mjs',
   'server/selftest.mjs',
   'server/store.mjs',
@@ -107,7 +108,8 @@ function contextOf(relPath) {
     const top = relPath.slice('web/src/'.length).split('/')[0];
     return `web:${top}`;
   }
-  if (relPath === 'server/start.mjs' || relPath === 'server/selftest.mjs' || relPath === 'server/android-main.mjs') {
+  if (relPath === 'server/start.mjs' || relPath === 'server/selftest.mjs' || relPath === 'server/android-main.mjs'
+    || relPath === 'server/desktop.mjs') {
     return 'server:entry';
   }
   if (relPath === 'server/app.mjs' || relPath === 'server/config.mjs') return 'server:app';

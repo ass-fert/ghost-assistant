@@ -8,7 +8,7 @@
  *   - 参数如何真正作用于运行时，由 app/runtime-presets.js 与组合根统一接线。
  *
  * 约定：字段 key 会被持久化到 localStorage，修改 key 等同于丢弃老用户的值，请保持不变。
- * v3 相对 v2：设置收敛为 18 项常用 + 3 项开发者；删除纯实现细节，新增语音/免打扰/网络预设。
+ * v3 相对 v2：设置收敛为 21 项常用 + 3 项开发者；删除纯实现细节，新增语音（本地/在线音色）、免打扰、网络预设。
  */
 
 /** 设置结构版本：结构变化时递增，便于将来做迁移。 */
@@ -28,8 +28,8 @@ const selectField = (key, label, hint, def, options, extra = {}) => ({
   ...extra,
 });
 
-const textField = (key, label, hint, def) => ({
-  key, label, hint, type: 'text', default: def,
+const textField = (key, label, hint, def, extra = {}) => ({
+  key, label, hint, type: 'text', default: def, ...extra,
 });
 
 /** 起止时间用一个字段存成 "HH:MM-HH:MM"，空串表示关闭。 */
@@ -49,7 +49,7 @@ export const SETTING_SECTIONS = Object.freeze([
     group: 'connection',
     hint: '平板通过 WebSocket 连到服务端；令牌与地址分开保存，界面只显示令牌尾号。',
     fields: [
-      selectField('serverMode', '服务来源', '内置服务由平板自己托管；远程服务连接局域网里的电脑', 'remote', [
+      selectField('serverMode', '服务来源', '内置服务由本机托管；远程服务连接局域网里的服务端', 'remote', [
         ['builtin', '内置服务'],
         ['remote', '远程服务'],
       ]),
@@ -79,7 +79,7 @@ export const SETTING_SECTIONS = Object.freeze([
     title: '语音',
     scope: 'basic',
     group: 'assistant',
-    hint: '唤醒、识别与合成；音色来自设备已装的中文语音包。',
+    hint: '唤醒、识别与合成；本地音色来自设备语音包，在线音色由服务端合成。',
     fields: [
       switchField('voiceWatch', '持续聆听', '原生 VAD 检测到说话后自动识别', false),
       selectField('asrLang', '识别语言', 'SpeechRecognition.lang', 'zh-CN', [
@@ -87,9 +87,19 @@ export const SETTING_SECTIONS = Object.freeze([
         ['en-US', 'English'],
       ]),
       rangeField('micLevelThreshold', '麦克风灵敏度', '超过该电平点亮「正在说话」', 0.09, 0.02, 0.5, 0.01),
-      selectField('ttsVoice', '音色', '设备系统 TTS 音色；自动时用系统默认中文音色', '', [], {
+      selectField('ttsSource', '播报音色', '本地离线优先；在线由服务端合成，失败自动回退本地', 'local', [
+        ['local', '本地（系统 TTS）'],
+        ['online', '在线（OpenAI 兼容）'],
+      ]),
+      selectField('ttsVoice', '本地音色', '设备系统 TTS 音色；自动时用系统默认中文音色', '', [], {
         optionsFrom: 'ttsVoices',
         autoLabel: '自动（系统默认中文音色）',
+      }),
+      textField('ttsOnlineVoice', '在线音色', '服务商音色名，如 alloy / nova / longxiaochun', 'alloy', {
+        suggestions: [
+          'alloy', 'echo', 'fable', 'onyx', 'nova', 'shimmer', 'ash', 'coral', 'sage', 'verse',
+          'longxiaochun', 'longxiaoxia', 'alex', 'anna', 'bella',
+        ],
       }),
       rangeField('ttsRate', '语速', '1.0 为系统默认', 1, 0.6, 1.6, 0.05, '×'),
       rangeField('ttsVolume', '音量', '只影响本机播报', 1, 0, 1, 0.05, '×'),

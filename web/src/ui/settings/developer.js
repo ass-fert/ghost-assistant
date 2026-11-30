@@ -138,7 +138,7 @@ function bindUnlocked(root, ctx) {
   for (const button of buttons) {
     button.addEventListener('click', () => {
       const action = button.dataset.devAction;
-      if (action === 'alert') ctx.home.triggerDemoAlert();
+      if (action === 'alert') ctx.home?.triggerDemoAlert?.();
       else if (action === 'reconnect') ctx.actions.reconnect();
       else if (action === 'export') ctx.actions.exportSettings?.();
     });

@@ -81,6 +81,15 @@ const modelState = {
   keyTail: '3f2a',
   maskedKey: '••••3f2a',
 };
+const ttsState = {
+  configured: true,
+  source: 'settings',
+  baseUrl: 'https://api.example.com/v1',
+  model: 'tts-1',
+  hasKey: true,
+  keyTail: '9abc',
+  maskedKey: '••••9abc',
+};
 
 const logs = createLogBuffer({ now: () => Date.parse('2026-11-29T00:00:00Z') });
 logs.warn('ws', '连接中断，等待重连', { token: 'secret-token' });
@@ -103,7 +112,19 @@ const sheet = createSettingsSheet({
     test: async () => ({ ok: true, latencyMs: 12 }),
   },
   logs,
-  voice: { listVoices: () => [{ value: 'Xiaoxiao', label: 'Xiaoxiao（zh-CN）' }] },
+  voice: {
+    listVoices: () => [{ value: 'Xiaoxiao', label: 'Xiaoxiao（zh-CN）' }],
+    nativeEngineLabel: 'Google 语音服务',
+    nativeVoiceDataSupported: true,
+    refreshVoices: () => [{ value: 'Xiaoxiao', label: 'Xiaoxiao（zh-CN）' }],
+    openVoiceData: () => true,
+  },
+  tts: {
+    getCached: () => ttsState,
+    refresh: async () => ttsState,
+    save: async () => ttsState,
+    test: async () => ({ ok: true, bytes: 1024, latencyMs: 120, voice: 'nova' }),
+  },
 });
 
 function htmlOf() {
@@ -164,6 +185,28 @@ test('助手页显示模型服务状态与密钥尾号，但不回显明文', ()
 test('语音音色使用系统 TTS 动态选项', () => {
   assert.ok(assistantHtml.includes('自动（系统默认中文音色）'), '自动档说明应与原生实现一致');
   assert.ok(assistantHtml.includes('Xiaoxiao（zh-CN）'));
+});
+
+test('语音分组包含音色来源与在线音色输入', () => {
+  assert.ok(assistantHtml.includes('data-setting="ttsSource"'));
+  assert.ok(assistantHtml.includes('data-setting="ttsOnlineVoice"'));
+  assert.ok(assistantHtml.includes('list="setting-suggest-ttsOnlineVoice"'));
+});
+
+test('本地语音包面板显示引擎并提供下载/刷新入口', () => {
+  assert.ok(assistantHtml.includes('本地语音包'));
+  assert.ok(assistantHtml.includes('当前引擎：Google 语音服务'));
+  assert.ok(assistantHtml.includes('id="tts-open-voices"'));
+  assert.ok(assistantHtml.includes('id="tts-refresh-voices"'));
+  assert.ok(!assistantHtml.includes('disabled>下载 / 管理语音包'), '原生外壳应可打开语音设置');
+});
+
+test('在线语音面板展示服务端配置且只回显密钥尾号', () => {
+  assert.ok(assistantHtml.includes('在线语音合成'));
+  assert.ok(assistantHtml.includes('id="tts-base"'));
+  assert.ok(assistantHtml.includes('已配置（平板设置）· tts-1 · 密钥尾号 9abc'));
+  assert.ok(assistantHtml.includes('id="tts-key"'));
+  assert.ok(!assistantHtml.includes('sk-tts-secret'), '不得回显明文密钥');
 });
 
 test('归一化后的值按步长显示', () => {
@@ -233,6 +276,16 @@ test('Esc 先从二级页返回，再交给上层关闭', () => {
   assert.equal(sheet.handleEscape(), true);
   assert.equal(sheet.page, null);
   assert.equal(sheet.handleEscape(), false);
+});
+
+test('本地音色被卸载后，设置里仍显示已保存值而不是悄悄回落到默认', () => {
+  settings.ttsVoice = 'GhostVoice';
+  sheet.navigate('assistant');
+  const html = htmlOf();
+  assert.match(html, /value="GhostVoice" selected/);
+  assert.ok(html.includes('GhostVoice（当前不可用）'));
+  settings.ttsVoice = '';
+  sheet.navigate('assistant');
 });
 
 test('设置版本号随 schema 一起递增', () => {

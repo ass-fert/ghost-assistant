@@ -71,3 +71,52 @@ test('静态服务器对畸形 URL 返回 400 且进程继续服务', async () =
     await app.close();
   }
 });
+
+test('transformHtml 只处理 HTML 页面，正文与非 HTML 资源不受影响', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'ghost-static-inject-'));
+  await writeFile(join(dir, 'index.html'), '<!doctype html><html><head></head><body>hi</body></html>');
+  await writeFile(join(dir, 'app.js'), 'export const a = 1;');
+
+  const seen = [];
+  const app = createStaticServer({
+    root: dir,
+    logger: { log() {}, error() {} },
+    transformHtml: ({ pathname, html }) => {
+      seen.push(pathname);
+      return html.replace('</head>', '<script>window.__booted = true;</script></head>');
+    },
+  });
+  try {
+    const { port } = await app.listen(0, '127.0.0.1');
+
+    const page = await request(port, '/');
+    assert.equal(page.status, 200);
+    assert.match(page.body, /__booted/);
+    assert.equal(page.body.length, Buffer.byteLength(page.body, 'utf8'));
+    assert.deepEqual(seen, ['/index.html']);
+
+    const asset = await request(port, '/app.js');
+    assert.equal(asset.status, 200);
+    assert.equal(asset.body, 'export const a = 1;');
+  } finally {
+    await app.close();
+  }
+});
+
+test('transformHtml 抛错时返回 500 而不是打挂进程', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'ghost-static-inject-err-'));
+  await writeFile(join(dir, 'index.html'), '<!doctype html><html><head></head></html>');
+
+  const app = createStaticServer({
+    root: dir,
+    logger: { log() {}, error() {} },
+    transformHtml: () => { throw new Error('boom'); },
+  });
+  try {
+    const { port } = await app.listen(0, '127.0.0.1');
+    const page = await request(port, '/');
+    assert.equal(page.status, 500);
+  } finally {
+    await app.close();
+  }
+});

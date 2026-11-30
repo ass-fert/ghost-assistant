@@ -29,6 +29,7 @@ export function createSettingsSheet({
   platform = {},
   dialog,
   llm = null,
+  tts = null,
   logs = null,
   voice = null,
 }) {
@@ -39,6 +40,7 @@ export function createSettingsSheet({
   let devFormOpen = false;
   let openIntent = false;
   let hideTimer = null;
+  let returnFocus = null;
   let timers = new Set();
   let subscriptions = [];
 
@@ -64,15 +66,18 @@ export function createSettingsSheet({
   function open({ page: target = null } = {}) {
     openIntent = true;
     clearTimeout(hideTimer);
+    if (sheet.hidden) returnFocus = document.activeElement;
     page = target;
     render();
     sheet.hidden = false;
     backdrop.hidden = false;
+    sheet.scrollTop = 0;
     // 首帧再加 class 才有滑入动画；无头/后台标签页可能不产帧，用超时兜底保证可见
     const show = () => {
       if (!openIntent) return;
       sheet.classList.add('open');
       backdrop.classList.add('open');
+      sheet.focus?.({ preventScroll: true });
     };
     requestAnimationFrame(show);
     setTimeout(show, 80);
@@ -91,6 +96,11 @@ export function createSettingsSheet({
       sheet.hidden = true;
       backdrop.hidden = true;
     }, 340);
+    // 关闭后把焦点还给触发按钮，键盘用户不会掉到 body 上
+    if (returnFocus && typeof returnFocus.focus === 'function' && document.contains(returnFocus)) {
+      returnFocus.focus({ preventScroll: true });
+    }
+    returnFocus = null;
   }
 
   function dynamicOptions() {
@@ -110,6 +120,7 @@ export function createSettingsSheet({
       platform,
       dialog,
       llm,
+      tts,
       logs,
       voice,
       lock,
@@ -173,7 +184,12 @@ export function createSettingsSheet({
       case 'connection':
         return renderConnection(ctx);
       case 'assistant':
-        return renderAssistant({ ...ctx, dynamicOptions: dynamicOptions(), llmState: llm?.getCached?.() ?? null });
+        return renderAssistant({
+          ...ctx,
+          dynamicOptions: dynamicOptions(),
+          llmState: llm?.getCached?.() ?? null,
+          ttsState: tts?.getCached?.() ?? null,
+        });
       case 'appearance':
         return renderAppearance(ctx);
       case 'advanced':
@@ -202,15 +218,20 @@ export function createSettingsSheet({
     clearSubscriptions();
     devFormOpen = false;
     const ctx = currentContext();
+    const scrollTop = sheet.scrollTop;
     sheet.innerHTML = page ? pageHtml(page, ctx) : listHtml(ctx);
     bind(ctx);
+    // 部分刷新（音色列表 / 模型列表）不该把用户滚到顶部；换页由 navigate 显式归零
+    if (scrollTop > 0) sheet.scrollTop = scrollTop;
   }
 
   /* ------------------------------ 绑定 ------------------------------ */
 
   function handleSetting(key, value) {
     if (key === 'voiceWatch') {
-      actions.setVoiceWatch?.(Boolean(value));
+      const accepted = actions.setVoiceWatch?.(Boolean(value));
+      // 权限/平台不支持时控制器会回滚设置；开关必须跟着回滚，不能停在“已开启”
+      if (accepted === false) render();
       return;
     }
     actions.updateSettings({ [key]: value });
@@ -248,7 +269,10 @@ export function createSettingsSheet({
       const form = sheet.querySelector('.dev-lock-form');
       if (form) form.hidden = true;
       const unlock = sheet.querySelector('[data-dev-unlock]');
-      if (unlock) unlock.hidden = false;
+      if (unlock) {
+        unlock.hidden = false;
+        unlock.focus?.();
+      }
       const error = sheet.querySelector('.dev-lock-error');
       if (error) error.hidden = true;
       return true;
@@ -267,7 +291,12 @@ export function createSettingsSheet({
     open,
     close,
     refreshModels() {
-      if (page === 'appearance') render();
+      // 一级列表的摘要也带形象名，导入/切换后停在列表页也要刷新
+      if (!page || page === 'appearance') render();
+    },
+    /** 原生语音包变化后刷新「本地音色」下拉框（只在助手页时重渲染）。 */
+    refreshVoiceOptions() {
+      if (page === 'assistant') render();
     },
     navigate,
     handleEscape,

@@ -45,13 +45,13 @@ const REMOVED_KEYS = [
   'heartbeatMs', 'watchdogMs', 'lineGapMs', 'rawRetentionDays', 'aggregateRetentionDays', 'pruneOnStart',
 ];
 
-test('设置 v3：19 项日常 + 3 项开发者', () => {
+test('设置 v3：21 项日常 + 3 项开发者', () => {
   assert.equal(SETTINGS_VERSION, 3);
   const basic = sectionsOf('basic').flatMap((section) => section.fields);
   const developer = sectionsOf('developer').flatMap((section) => section.fields);
-  assert.equal(basic.length, 19);
+  assert.equal(basic.length, 21);
   assert.equal(developer.length, 3);
-  assert.equal(SETTING_FIELDS.length, 22);
+  assert.equal(SETTING_FIELDS.length, 24);
 });
 
 test('服务来源：内置 / 远程二选一，非法值回落远程', () => {
@@ -85,6 +85,10 @@ test('设置 v3：新增字段有明确归属', () => {
   assert.equal(fieldOf('quietHours').type, 'timerange');
   assert.equal(fieldOf('subtitleSize').type, 'select');
   assert.equal(fieldOf('ttsVoice').optionsFrom, 'ttsVoices');
+  assert.equal(fieldOf('ttsSource').type, 'select');
+  assert.deepEqual(fieldOf('ttsSource').options.map((option) => option.value), ['local', 'online']);
+  assert.equal(fieldOf('ttsOnlineVoice').default, 'alloy');
+  assert.ok(fieldOf('ttsOnlineVoice').suggestions.includes('nova'));
   assert.equal(fieldOf('networkPreset').type, 'select');
   assert.equal(fieldOf('retentionPreset').type, 'select');
   assert.deepEqual(sectionsOfGroup('assistant').map((section) => section.id), ['dialogue', 'voice']);
@@ -138,13 +142,23 @@ test('形象大小三档映射为渲染比例', () => {
   assert.equal(avatarTuningOf({ maintenance: true }).maintenanceDamping, 0.35, '维护模式固定衰减');
 });
 
-test('语音选项包含音色、语速、音量与固定模拟节奏', () => {
-  const options = voiceOptionsOf({ asrLang: 'en-US', ttsVoice: 'Xiaoxiao', ttsRate: 1.2, ttsVolume: 0.5 });
+test('语音选项包含音色来源、本地/在线音色、语速、音量与固定模拟节奏', () => {
+  const options = voiceOptionsOf({
+    asrLang: 'en-US',
+    ttsSource: 'online',
+    ttsVoice: 'Xiaoxiao',
+    ttsOnlineVoice: 'nova',
+    ttsRate: 1.2,
+    ttsVolume: 0.5,
+  });
+  assert.equal(options.source, 'online');
   assert.equal(options.lang, 'en-US');
   assert.equal(options.voiceName, 'Xiaoxiao');
+  assert.equal(options.onlineVoice, 'nova');
   assert.equal(options.rate, 1.2);
   assert.equal(options.volume, 0.5);
   assert.equal(options.simulateCharMs, 80);
+  assert.equal(voiceOptionsOf({}).source, 'local', '缺省应使用本地音色');
 });
 
 test('固定值与传感器/告警预设', () => {

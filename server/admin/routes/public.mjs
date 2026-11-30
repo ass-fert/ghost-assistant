@@ -17,13 +17,14 @@ export async function publicRoutes(ctx, req, res, url, path) {
   }
 
   if (path === '/health' || path === '/api/health') {
+    // 平板端控制台从另一个端口探测状态：这是只读公开信息，允许跨源读取
     sendJson(res, 200, {
       ok: true,
       clients: ctx.bridgeClients(),
       online: ctx.bridgeOnline(),
       uptime: now() - ctx.startedAt,
       engine: ctx.store.kind,
-    });
+    }, { 'access-control-allow-origin': '*' });
     return true;
   }
 

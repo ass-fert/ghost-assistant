@@ -10,6 +10,7 @@
  * 输出 PASS / FAIL 汇总，失败退出码非 0。
  */
 import { createServer } from 'node:net';
+import { createServer as createHttpServer } from 'node:http';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -67,6 +68,7 @@ async function main() {
   let bridgeServer = null;
   let adminServer = null;
   let marketServer = null;
+  let ttsProvider = null;
   let ws = null;
 
   const adminPort = await freePort();
@@ -331,6 +333,32 @@ async function main() {
     });
     marketServer = await startMarket({ port: marketPort, marketDir, store });
 
+    // 假在线语音服务商：只认 /v1/audio/speech，回固定 mp3 字节，用来验证桥与配置链路
+    const ttsProviderPort = await freePort();
+    const ttsRequests = [];
+    ttsProvider = createHttpServer((req, res) => {
+      let body = '';
+      req.on('data', (chunk) => {
+        body += chunk;
+      });
+      req.on('end', () => {
+        if (req.method !== 'POST' || req.url !== '/v1/audio/speech') {
+          res.writeHead(404, { 'content-type': 'text/plain' });
+          res.end('not found');
+          return;
+        }
+        try {
+          ttsRequests.push(JSON.parse(body));
+        } catch {
+          ttsRequests.push(null);
+        }
+        res.writeHead(200, { 'content-type': 'audio/mpeg' });
+        res.end(Buffer.from('ID3-ghost-tts'));
+      });
+    });
+    await new Promise((resolvePromise) => ttsProvider.listen(ttsProviderPort, '127.0.0.1', resolvePromise));
+    const ttsBaseUrl = `http://127.0.0.1:${ttsProviderPort}/v1`;
+
     /* ------------------------------ 鉴权 ------------------------------ */
     let cookie = '';
     let csrf = '';
@@ -340,6 +368,16 @@ async function main() {
       const response = await request('/api/config/get');
       assert(response.status === 401, `状态码 ${response.status}`);
       assert(response.json?.error?.code === 'UNAUTHORIZED', '错误结构不正确');
+    });
+
+    await test('admin: 健康检查公开且允许控制台跨源读取', async () => {
+      const response = await request('/api/health');
+      assert(response.status === 200, `状态码 ${response.status}`);
+      assert(response.json?.ok === true, '健康检查结构不正确');
+      assert(
+        response.headers.get('access-control-allow-origin') === '*',
+        '平板端控制台跨端口探测需要 CORS 头',
+      );
     });
 
     await test('admin: 错误密码返回 401', async () => {
@@ -609,6 +647,102 @@ async function main() {
       const bad = await requestLlm({
         type: 'llm_config',
         requestId: 'llm_selftest_4',
+        baseUrl: 'ftp://example.com',
+        model: 'm',
+        apiKey: '',
+      });
+      assert(bad.ok === false, '非法地址应被拒绝');
+      assert(/http\/https/.test(bad.error?.message ?? ''), bad.error?.message);
+    });
+
+    /* ------------------------------ 在线语音通道 ------------------------------ */
+    const ttsWaiters = new Set();
+    ws.on('message', (raw) => {
+      let message;
+      try {
+        message = JSON.parse(raw.toString());
+      } catch {
+        return;
+      }
+      if (!['tts_status', 'tts_config', 'tts_test', 'tts_synth'].includes(message.type)) return;
+      for (const waiter of [...ttsWaiters]) {
+        if (!waiter.match(message)) continue;
+        ttsWaiters.delete(waiter);
+        waiter.resolve(message);
+      }
+    });
+
+    function requestTts(payload, timeoutMs = 8000) {
+      return new Promise((resolvePromise, rejectPromise) => {
+        const waiter = {
+          match: (message) => message.type === payload.type && message.requestId === payload.requestId,
+          resolve: resolvePromise,
+        };
+        ttsWaiters.add(waiter);
+        const timer = setTimeout(() => {
+          if (ttsWaiters.delete(waiter)) rejectPromise(new Error('TTS 响应超时'));
+        }, timeoutMs);
+        const done = waiter.resolve;
+        waiter.resolve = (message) => {
+          clearTimeout(timer);
+          done(message);
+        };
+        ws.send(JSON.stringify(payload));
+      });
+    }
+
+    await test('bridge: tts_status 初始未配置', async () => {
+      const message = await requestTts({ type: 'tts_status', requestId: 'tts_selftest_1' });
+      assert(message.ok === true, `ok=${message.ok} ${message.error?.message ?? ''}`);
+      assert(message.data?.configured === false, '初始应为未配置');
+      assert(message.data?.source === 'none', `source=${message.data?.source}`);
+    });
+
+    await test('bridge: tts_config 保存后只回密钥尾号', async () => {
+      const secret = 'sk-tts-selftest-4321';
+      const saved = await requestTts({
+        type: 'tts_config',
+        requestId: 'tts_selftest_2',
+        baseUrl: ttsBaseUrl,
+        model: 'tts-1',
+        apiKey: secret,
+      });
+      assert(saved.ok === true, saved.error?.message);
+      assert(saved.data?.configured === true, '保存后应为已配置');
+      assert(saved.data?.keyTail === '4321', `尾号=${saved.data?.keyTail}`);
+      assert(!JSON.stringify(saved).includes(secret), '响应不得包含明文密钥');
+    });
+
+    await test('bridge: tts_synth 合成并回 base64 音频', async () => {
+      const message = await requestTts({
+        type: 'tts_synth',
+        requestId: 'tts_selftest_3',
+        text: '你好',
+        voice: 'nova',
+      });
+      assert(message.ok === true, message.error?.message);
+      assert(message.data?.mime === 'audio/mpeg', `mime=${message.data?.mime}`);
+      assert(message.data?.voice === 'nova', `voice=${message.data?.voice}`);
+      assert(Buffer.from(message.data.audio, 'base64').toString() === 'ID3-ghost-tts', '音频内容不一致');
+      const sent = ttsRequests.at(-1);
+      assert(sent?.input === '你好', `input=${sent?.input}`);
+      assert(sent?.voice === 'nova', `voice=${sent?.voice}`);
+      assert(sent?.model === 'tts-1', `model=${sent?.model}`);
+      assert(sent?.response_format === 'mp3', `response_format=${sent?.response_format}`);
+    });
+
+    await test('bridge: tts_test 返回体积与音色', async () => {
+      const message = await requestTts({ type: 'tts_test', requestId: 'tts_selftest_4', voice: 'alloy' });
+      assert(message.ok === true, message.error?.message);
+      assert(message.data?.ok === true, `ok=${message.data?.ok}`);
+      assert(message.data?.bytes === 13, `bytes=${message.data?.bytes}`);
+      assert(message.data?.voice === 'alloy');
+    });
+
+    await test('bridge: tts_config 拒绝非法地址', async () => {
+      const bad = await requestTts({
+        type: 'tts_config',
+        requestId: 'tts_selftest_5',
         baseUrl: 'ftp://example.com',
         model: 'm',
         apiKey: '',
@@ -921,6 +1055,11 @@ async function main() {
     }
     try {
       await bridgeServer?.close?.();
+    } catch {
+      /* 忽略 */
+    }
+    try {
+      if (ttsProvider) await new Promise((resolvePromise) => ttsProvider.close(() => resolvePromise()));
     } catch {
       /* 忽略 */
     }

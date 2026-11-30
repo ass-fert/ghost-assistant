@@ -36,9 +36,15 @@ export function renderAppearance({ settings }) {
     <p class="sheet-note">主题（浅色 / 深色）随 v0.6 提供；当前只保留平板日常需要的常亮与维护模式。</p>`;
 }
 
-export function bindAppearance(root, { actions }) {
-  root.querySelector?.('#model-select')?.addEventListener('change', (event) => {
-    actions.setModel?.(event.target.value);
+export function bindAppearance(root, { actions, settings, rerender }) {
+  const select = root.querySelector?.('#model-select');
+  select?.addEventListener('change', async (event) => {
+    const accepted = await actions.setModel?.(event.target.value);
+    // 切换失败（浏览器不支持原生模型 / 文件缺失）时把下拉框拨回当前形象
+    if (accepted === false) {
+      select.value = settings?.modelId ?? DEFAULT_MODEL_ID;
+      rerender?.();
+    }
   });
   const fileInput = root.querySelector?.('#model-file');
   root.querySelector?.('#import-model')?.addEventListener('click', () => fileInput?.click());

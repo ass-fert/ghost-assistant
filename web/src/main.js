@@ -41,6 +41,7 @@ import { createAlertsRuntime } from './app/alerts-engine.js';
 import { wireDeviceSync } from './app/device-sync.js';
 import { seedTrustKeys } from './app/trust-keys.js';
 import { createLlmConfig } from './app/llm-config.js';
+import { createTtsConfig } from './app/tts-config.js';
 import { createLogBuffer } from './core/log-buffer.js';
 import { createKeepAwake } from './app/keep-awake.js';
 import { buildWsUrl } from './core/ws-url.js';
@@ -176,9 +177,19 @@ function startAvatar() {
 /* 3. 语音与家居                                                       */
 /* ------------------------------------------------------------------ */
 const micButton = document.getElementById('mic');
+// 在线语音客户端在连接建立后才装配；VoiceIO 先拿一个懒引用，避免连接前调用空对象
+let tts = null;
+const onlineVoice = {
+  available: () => (tts ? tts.available() : true),
+  synthesize: (text, voice) => {
+    if (!tts) return Promise.reject(new Error('尚未连接服务端'));
+    return tts.synthesize(text, voice);
+  },
+};
 const voice = new VoiceIO({
   options: voiceOptionsOf(settings),
   tts: platform.tts,
+  online: onlineVoice,
   onState: (state) => store.set({ dialog: state }),
   onPartial: (text) => {
     const input = document.getElementById('ask-input');
@@ -260,6 +271,7 @@ client = new BridgeClient({
       client.send(home.sensorPayload());
       logs.info('ws', '已连接服务端');
       llm.refresh().catch(() => {});
+      tts?.refresh().catch(() => {});
       if (was !== 'online') ui.toast('已连接 AstrBot');
     } else if (status === 'offline' && was === 'online') {
       logs.warn('ws', '连接中断，等待重连');
@@ -276,7 +288,8 @@ client = new BridgeClient({
     }
   },
   onEvent: (message) => {
-    // LLM 配置响应先由 llm-config 按 requestId 认领，其余交下行分发
+    // 在线语音与 LLM 配置响应先按 requestId 认领，其余交下行分发
+    if (tts?.handle(message)) return;
     if (llm.handle(message)) return;
     handleDownlink(message);
   },
@@ -287,6 +300,7 @@ client = new BridgeClient({
 });
 
 const llm = createLlmConfig({ client });
+tts = createTtsConfig({ client });
 
 /* ------------------------------------------------------------------ */
 /* 5. 插件与市场                                                       */
@@ -345,7 +359,9 @@ const actions = createActions({
   onSettingsApplied: (next) => applyRuntimeSettings(next),
 });
 
-const ui = createUI({ store, home, actions, toast, dialog, platform, llm, logs, voice, plugins, db });
+const ui = createUI({ store, home, actions, toast, dialog, platform, llm, tts, logs, voice, plugins, db });
+// 原生从系统语音设置返回时会重读音色并调用这个钩子，刷新设置面板里的本地音色列表
+globalThis.__ghostTtsVoicesChanged = () => ui.refreshVoiceOptions?.();
 
 const speech = createSpeechQueue({
   store,
@@ -359,6 +375,8 @@ const speech = createSpeechQueue({
  * 设置变化的运行时接线：所有模块的 configure 都摆在这里。
  * 数值含义由 app/runtime-presets.js 统一解释，UI 只负责写入设置。
  */
+let appliedRetentionPreset = settings.retentionPreset;
+
 function applyRuntimeSettings(next) {
   client?.configure?.(timingOf(next));
   avatar?.configure?.(avatarTuningOf(next));
@@ -366,6 +384,13 @@ function applyRuntimeSettings(next) {
   home?.configure?.(sensorOptionsOf(next));
   alertsRuntime?.configure?.(alertOptionsOf());
   keepAwake.configure(Boolean(next.keepAwake));
+
+  // 控制台可以保存自定义保留天数；一旦用户在设置里改了保留预设，
+  // 预设重新成为唯一权威，清掉自定义覆盖，避免两边长期打架。
+  if (next.retentionPreset !== appliedRetentionPreset) {
+    appliedRetentionPreset = next.retentionPreset;
+    db.setConfig({ retention: undefined }).catch(() => {});
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -409,7 +434,7 @@ const adminRpc = createAdminRpc({
   alerts,
   actions,
   client,
-  getMarketBase: () => (typeof market.getBaseUrl === 'function' ? market.getBaseUrl() : marketBase),
+  getMarketBase: () => market.baseUrl,
 });
 
 handleDownlink = createDownlinkHandler({
@@ -455,7 +480,18 @@ platform.onVoiceEvent((type) => {
   });
 });
 
-if (settings.voiceWatch) setTimeout(() => platform.startVoiceWatch(), 2000);
+if (settings.voiceWatch && !platform.isNative) {
+  // 浏览器预览 / ?native=1 没有原生 VAD，别让设置停留在无法兑现的状态
+  actions.updateSettings({ voiceWatch: false });
+} else if (settings.voiceWatch) {
+  setTimeout(() => {
+    // 权限被拒时把设置回滚为关闭，避免设置页一直显示「持续聆听」却没在听
+    if (platform.startVoiceWatch() === false) {
+      actions.updateSettings({ voiceWatch: false });
+      toast('持续聆听需要麦克风权限，请在系统设置中允许', 'warn', 5200);
+    }
+  }, 2000);
+}
 
 /* 原生模式下恢复上次选择的模型（导入模型走文件路径，内置模型走目录名） */
 if (nativeMode && store.get().settings.modelId !== DEFAULT_MODEL_ID) {
@@ -474,14 +510,18 @@ if (nativeMode && store.get().settings.modelId !== DEFAULT_MODEL_ID) {
 setTimeout(startAvatar, 60);
 setTimeout(() => client.start(), 400);
 
-/* 启动时按保留预设清理一次旧数据（“不自动清理”时跳过） */
+/* 启动时按保留预设清理一次旧数据（“不自动清理”时跳过）。
+   控制台「立即清理」可以保存自定义天数；有自定义值时优先于预设，直到设置里的预设被改动。 */
 const bootSettings = store.get().settings;
 const bootRetention = retentionOf(bootSettings);
 if (bootRetention.pruneOnStart) {
+  const custom = await db.getConfig('retention', null).catch(() => null);
+  const customRaw = Number(custom?.rawDays);
+  const customAgg = Number(custom?.aggregateDays);
   db.prune({
-    rawDays: bootRetention.rawDays,
-    aggregateDays: bootRetention.aggregateDays,
+    rawDays: Number.isFinite(customRaw) && customRaw > 0 ? customRaw : bootRetention.rawDays,
+    aggregateDays: Number.isFinite(customAgg) && customAgg > 0 ? customAgg : bootRetention.aggregateDays,
   }).catch(() => {});
 }
 
-window.__app = { store, home, avatar, client, voice, ui, actions, db, alerts, plugins, market, consoleUi, llm, logs };
+window.__app = { store, home, avatar, client, voice, ui, actions, db, alerts, plugins, market, consoleUi, llm, tts, logs };

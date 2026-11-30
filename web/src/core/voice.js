@@ -1,8 +1,10 @@
 import { DIALOG } from './protocol.js';
 
 const DEFAULT_OPTIONS = Object.freeze({
+  source: 'local',
   lang: 'zh-CN',
   voiceName: '',
+  onlineVoice: '',
   rate: 1,
   volume: 1,
   simulateCharMs: 80,
@@ -17,8 +19,11 @@ function sanitizeOptions(input = {}) {
     return Number.isFinite(numeric) ? Math.min(max, Math.max(min, numeric)) : fallback;
   };
   return {
+    // 在线音色按服务商音色名透传，只限长度；空串表示用服务端默认音色
+    source: source.source === 'online' ? 'online' : 'local',
     lang: typeof source.lang === 'string' && source.lang ? source.lang.slice(0, 16) : DEFAULT_OPTIONS.lang,
     voiceName: typeof source.voiceName === 'string' ? source.voiceName.slice(0, 128) : '',
+    onlineVoice: typeof source.onlineVoice === 'string' ? source.onlineVoice.slice(0, 64) : '',
     rate: num(source.rate, DEFAULT_OPTIONS.rate, 0.5, 2),
     volume: num(source.volume, DEFAULT_OPTIONS.volume, 0, 1),
     simulateCharMs: num(source.simulateCharMs, DEFAULT_OPTIONS.simulateCharMs, 20, 1000),
@@ -35,14 +40,17 @@ function sanitizeOptions(input = {}) {
  */
 export class VoiceIO {
   #nativeDone = null;
+  #audioDone = null;
+  #audio = null;
 
-  constructor({ onState, onPartial, onFinal, onLevel, options = {}, tts = null }) {
+  constructor({ onState, onPartial, onFinal, onLevel, options = {}, tts = null, online = null }) {
     this.onState = onState ?? (() => {});
     this.onPartial = onPartial ?? (() => {});
     this.onFinal = onFinal ?? (() => {});
     this.onLevel = onLevel ?? (() => {});
     this.options = sanitizeOptions(options);
     this.nativeTts = tts;
+    this.online = online;
     this.recognition = null;
     this.speaking = false;
     this.listening = false;
@@ -85,6 +93,40 @@ export class VoiceIO {
       out.push({ value, label: voice.lang ? `${value}（${voice.lang}）` : value });
     }
     return out;
+  }
+
+  /** 语音包安装后：让原生重新枚举音色，并重选 Web Speech 兜底音色。 */
+  refreshVoices() {
+    try {
+      this.nativeTts?.reload?.();
+    } catch {
+      /* 原生桥不可用时忽略 */
+    }
+    this.#pickVoice();
+    return this.listVoices();
+  }
+
+  /** 原生外壳是否支持「下载 / 管理语音包」。 */
+  get nativeVoiceDataSupported() {
+    return Boolean(this.nativeTts?.openVoiceData);
+  }
+
+  /** 打开系统语音包管理；浏览器等不支持的平台返回 false。 */
+  openVoiceData() {
+    try {
+      return this.nativeTts?.openVoiceData?.() === true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** 当前系统 TTS 引擎的可读名（原生外壳才有）。 */
+  get nativeEngineLabel() {
+    try {
+      return String(this.nativeTts?.engine?.()?.label ?? '');
+    } catch {
+      return '';
+    }
   }
 
   /** 原生系统 TTS 的音色列表：value 是引擎内的音色名，label 由原生拼好可直接显示。 */
@@ -187,13 +229,33 @@ export class VoiceIO {
       ?? null;
   }
 
-  /** 播报一句话，resolve 于播报结束（或模拟结束）。 */
-  speak(text) {
+  /**
+   * 播报一句话，resolve 于播报结束（或模拟结束）。
+   * 选「在线」时先让服务端合成音频播放；任何失败都静默回退本地音色。
+   */
+  async speak(text) {
     this.stopSpeaking();
     this.stopMeter();
     this.speaking = true;
     this.onState(DIALOG.SPEAKING);
 
+    if (this.#onlineReady()) {
+      try {
+        await this.#speakOnline(text);
+        this.speaking = false;
+        return;
+      } catch (error) {
+        console.info('[voice] 在线音色不可用，回退本地', error?.message ?? error);
+        this.speaking = true;
+      }
+    }
+
+    await this.#speakLocal(text);
+    this.speaking = false;
+  }
+
+  /** 本地链路：原生系统 TTS → Web Speech → 按句长模拟。 */
+  #speakLocal(text) {
     const simulated = () => new Promise((resolve) => {
       const { simulateCharMs, simulateMinMs, simulateMaxMs } = this.options;
       const duration = Math.min(simulateMaxMs, Math.max(simulateMinMs, text.length * simulateCharMs));
@@ -266,6 +328,80 @@ export class VoiceIO {
     });
   }
 
+  /* ------------------------------ 在线音色 ------------------------------ */
+
+  /** 是否应该尝试在线链路：选了在线、注入了合成器、且服务端没有明确报「未配置」。 */
+  #onlineReady() {
+    if (this.options.source !== 'online' || !this.online) return false;
+    try {
+      return this.online.available?.() !== false;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * 合成并播放一句；取消（stopSpeaking）时静默返回，合成失败才抛错交给本地回退。
+   */
+  async #speakOnline(text) {
+    const result = await this.online.synthesize(text, this.options.onlineVoice);
+    if (!this.speaking) return;
+    const base64 = String(result?.audio ?? '');
+    if (!base64) throw new Error('在线语音为空');
+    const mime = String(result?.mime || 'audio/mpeg');
+    await this.#playAudio(`data:${mime};base64,${base64}`, text.length);
+  }
+
+  /** 播放 data URL 音频；ended/error/超时都收敛成一个 Promise。 */
+  #playAudio(src, textLength) {
+    const AudioCtor = globalThis.Audio;
+    if (typeof AudioCtor !== 'function') return Promise.reject(new Error('当前环境不支持音频播放'));
+
+    return new Promise((resolve, reject) => {
+      const audio = new AudioCtor(src);
+      this.#audio = audio;
+      audio.volume = this.options.volume;
+      const rate = Math.min(2, Math.max(0.5, Number(this.options.rate) || 1));
+      try {
+        audio.playbackRate = rate;
+      } catch {
+        /* 个别内核把 playbackRate 设为只读，忽略 */
+      }
+
+      let settled = false;
+      let timer = null;
+      const finish = (error) => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        if (this.#audioDone === finish) this.#audioDone = null;
+        if (this.#audio === audio) this.#audio = null;
+        if (error) {
+          try {
+            audio.pause();
+          } catch {
+            /* noop */
+          }
+          reject(error);
+        } else {
+          resolve();
+        }
+      };
+      this.#audioDone = finish;
+      timer = window.setTimeout(
+        () => finish(new Error('音频播放超时')),
+        Math.min(60000, Math.max(5000, textLength * 260)) + 6000,
+      );
+      audio.addEventListener('ended', () => finish(null));
+      audio.addEventListener('error', () => finish(new Error('音频播放失败')));
+      try {
+        Promise.resolve(audio.play()).catch((error) => finish(error));
+      } catch (error) {
+        finish(error);
+      }
+    });
+  }
+
   /** 原生 TTS 的完成回调（成功或失败都走这里）。 */
   #finishNative() {
     const finish = this.#nativeDone;
@@ -276,6 +412,19 @@ export class VoiceIO {
   stopSpeaking() {
     this.speaking = false;
     clearTimeout(this.simulateTimer);
+    const audio = this.#audio;
+    this.#audio = null;
+    if (audio) {
+      try {
+        audio.pause();
+        audio.currentTime = 0;
+      } catch {
+        /* 音频元素不可控时忽略 */
+      }
+    }
+    const audioDone = this.#audioDone;
+    this.#audioDone = null;
+    if (typeof audioDone === 'function') audioDone(null);
     if (this.#nativeDone) this.#finishNative();
     try {
       this.nativeTts?.stop?.();

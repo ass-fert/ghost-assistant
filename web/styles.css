@@ -1207,6 +1207,8 @@ body.native-avatar .ask { background: rgba(255, 255, 255, 0.94); }
 }
 .console-body::-webkit-scrollbar { width: 6px; }
 .console-body::-webkit-scrollbar-thumb { background: rgba(23, 22, 30, 0.12); border-radius: 3px; }
+/* 每个标签渲染到自己的容器：切换时整块替换，过期渲染不会串页面 */
+.console-page { display: flex; flex-direction: column; gap: 16px; }
 
 .pane { display: flex; flex-direction: column; gap: 16px; }
 .pane-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }

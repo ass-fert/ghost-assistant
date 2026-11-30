@@ -1,4 +1,4 @@
-# 幽灵 · AI 管家（产品化开发线 v0.5 · Android 0.5.0）
+# 幽灵 · AI 管家（产品化开发线 v0.5 · Android 0.5.0 / Windows 桌面版 0.5.0）
 
 依据《Live2D AI 管家平板端 · 模块化开发步骤指南》与《API 规范》实现。
 v0.4 进入产品化改造，重点不在加功能，而在把「能演示」变成「能交付」：
@@ -80,7 +80,7 @@ $env:GHOST_ENV="production"; $env:TOKEN="<随机 48 位>"; $env:ADMIN_PASSWORD="
 
 ```bash
 # 构建产物路径（仓库不再跟踪二进制，需先执行 assembleRelease）
-dist/ghost-assistant-0.5.0-release.apk    # 约 14.9 MB，含 Cubism Native 与缘模型
+dist/ghost-assistant-0.5.0-release.apk    # 约 15.1 MB，含 Cubism Native 与缘模型
 adb install -r dist/ghost-assistant-0.5.0-release.apk
 ```
 
@@ -115,7 +115,7 @@ $env:Path="$env:JAVA_HOME\bin;$env:Path"
 ```
 
 本次构建产物：`dist/ghost-assistant-0.5.0-release.apk`（versionCode 7 / versionName 0.5.0，
-约 14.9 MB，arm64-v8a + x86_64）。WebView 资源在 `preBuild` 阶段由 `syncWebAssets`
+约 15.1 MB，arm64-v8a + x86_64）。WebView 资源在 `preBuild` 阶段由 `syncWebAssets`
 从根目录 `web/` 同步，改完前端直接重新打包即可。
 
 发布签名使用仓库内演示 keystore（口令 `ghost-release-demo`，别名 `ghost`），
@@ -144,6 +144,33 @@ cd android
   只打真机再传 `-PghostAbi=arm64-v8a` 可进一步减小体积。
 
 `logcat -s GhostNode GhostPythonBridge` 可看到 `[ghost] READY {"astrbotHost":"inprocess",…}`。
+
+### Windows 安装包（本机服务）
+
+```powershell
+npm run build:win
+# 产物：dist\ghost-assistant-0.5.0-win-x64-setup.exe（约 32 MB，安装后约 130 MB）
+```
+
+- 自带 Node 24 运行时与本地服务，**不需要另外装 Node**；界面用 WebView2 窗口承载，
+  系统没有 WebView2 时自动回退 Edge 应用窗口；
+- 默认把服务注册成 **Windows 服务**（`GhostAssistant`，LocalSystem，开机自启、崩溃自动重启，
+  Node 掉线由服务看门狗拉起）：**不用登录电脑，平板就能连**；托盘程序只是可选的界面客户端，
+  退出托盘不影响服务；
+- 界面里的连接是 **内置服务**（服务端把本机 ws 地址与令牌注入页面，写进 localStorage），
+  设置 → 连接显示「内置服务 · 已托管」，用户不需要填地址或令牌；
+- 装到 `C:\Program Files\GhostAssistant`，服务数据/令牌/日志在 `%PROGRAMDATA%\GhostAssistant`，
+  托盘缓存与自检日志在 `%LOCALAPPDATA%\GhostAssistant`；
+- 托盘可复制**平板连接地址**、**后台密码**与**接入令牌**、打开数据目录/日志、重启系统服务、退出；
+- 安装器可选：Windows 服务常驻、桌面快捷方式、登录自启、防火墙放行（平板接入需要）；
+  卸载会先停服务再删文件/注册表/防火墙规则，默认保留数据；
+- 静默安装 `setup.exe /S`、静默卸载 `uninstall.exe /S`，适合批量部署。
+
+| 桌面窗口 | 设置 · 内置服务 |
+| --- | --- |
+| ![Windows 桌面版](docs/screenshots/25-windows-desktop.png) | ![内置服务](docs/screenshots/26-windows-builtin-service.png) |
+
+系统要求、服务管理、目录结构、平板连接与构建/验证细节见 [docs/WINDOWS.md](docs/WINDOWS.md)。
 
 ### 内嵌 AstrBot
 
@@ -229,7 +256,7 @@ AstrBot 的模型提供商、插件、知识库等仍在其自身面板里配置
 | 技能 | 8 条确定性技能（晚安/回家/观影/离家/温湿度/报时/日期/设备清单）；命中即执行、跳过 LLM；命中数与跳过率落 store 并打日志；高风险步骤仍强制屏幕确认 |
 | AstrBot | 源码内嵌的 Python AstrBot：桌面托管子进程，**平板内通过回环 Python 桥以进程内宿主运行**；自动安装依赖、启停/重启、Dashboard 登录与 OpenAPI Key 签发、崩溃重启、日志、后台可视化配置与远程模式 |
 | 形象 | 默认「缘」，支持 **ZIP 运行时导入**（原生落盘 + 热重载，贴图自动降到 2048）；程序化待机摆头/呼吸/眨眼；触摸按「头 / 身 / 舞台」分区，本地动作与表情同帧反馈，台词由服务端按记忆挑选 |
-| 语音 | ASR 走 Web Speech；**播报优先系统 TTS（Android 原生，音色可在设置里从设备已装中文语音包中选择；语音包缺失时退回静音模拟）**；麦克风电平反馈、回声消除/降噪约束、AudioRouter（同一时刻一路占用麦克风） |
+| 语音 | ASR 走 Web Speech；**播报支持本地系统 TTS（Android 原生，设置里可跳到系统语音设置下载/管理语音包，装完回来自动刷新音色）与在线音色（服务端 OpenAI 兼容 `/v1/audio/speech` 合成 mp3 回传，失败自动回退本地）**；麦克风电平反馈、回声消除/降噪约束、AudioRouter（同一时刻一路占用麦克风） |
 | 家居 | 设备开关/滑杆、场景、增删设备、离线校验、capabilities 校验、高风险二次确认、`risk_confirm` 回传 |
 | 告警 | DSL 规则（`> < >= <= == != && || ! ()` + `for 120s`）、持续判定、冷却、severity、事件落库与播报 |
 | 历史 | IndexedDB 时序点、1h/24h/7d/30d、raw/avg/max/min、SVG 折线/柱状、统计摘要、演示数据 |
@@ -245,7 +272,7 @@ AstrBot 的模型提供商、插件、知识库等仍在其自身面板里配置
 | 架构 | `npm run boundary` 检查分层矩阵、公共入口、循环依赖、未声明依赖与兼容壳，CI 必跑 |
 | 配置 | `server/config.mjs` 是唯一环境变量入口；生产模式拒绝演示 TOKEN/密码 |
 | 面板 | 最右 60px 面板栏 + 352px 右列；「家」是自带面板，下载插件经 `ui.panel` + `ui:panel` 进栏；关闭 / 使用 / 卸载、空态恢复、单面板失败隔离与上次面板记忆 |
-| 设置 | 一级 5 行（连接 / 助手 / 外观 / 高级 / 开发者），二级页承载 19 项日常参数；服务来源可在「内置服务 / 远程服务」间切换；远程连接支持 6 位配对码换一机一令牌；模型服务可在平板填 Key 并测连通；开发者区由软锁保护，内置运行日志与脱敏诊断包 |
+| 设置 | 一级 5 行（连接 / 助手 / 外观 / 高级 / 开发者），二级页承载 21 项日常参数；服务来源可在「内置服务 / 远程服务」间切换；远程连接支持 6 位配对码换一机一令牌；模型服务与在线语音都可在平板填 Key 并测连通；开发者区由软锁保护，内置运行日志与脱敏诊断包 |
 
 ## 3. 规范映射
 
@@ -332,6 +359,7 @@ node server/start.mjs
 | `ADMIN_PASSWORD` | 后台密码；生产模式至少 12 位且不能是 `ghost-admin` |
 | `GHOST_DATA_DIR` / `GHOST_MARKET_DIR` | 数据与市场目录，默认 `server/data`、`market` |
 | `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` | OpenAI 兼容服务；不配则规则兜底 |
+| `TTS_BASE_URL` / `TTS_API_KEY` / `TTS_MODEL` | 在线音色（OpenAI 兼容 `/v1/audio/speech`）默认配置；不配则只用本地音色 |
 | `ASTRBOT_ENABLED` | 是否启用内置 AstrBot，默认 `1`；`0` 完全关闭 |
 | `ASTRBOT_MODE` | `local`（托管 Python 进程，默认）或 `remote`（连接已有 AstrBot） |
 | `ASTRBOT_PORT` | AstrBot Dashboard/OpenAPI 端口，默认 6185，不能与其它端口重复 |
@@ -359,6 +387,16 @@ LLM 未配置或不可达时走内置意图规则；配置后启用 Function Cal
 - 平板保存的配置优先于 `LLM_BASE_URL` 等环境变量；未配置时继续走规则兜底；
 - 接口地址只接受 `http/https`，保存前会做 URL 校验。
 
+**在线音色**与模型服务同页配置：设置 → 助手 →「语音」把播报音色切到「在线（OpenAI 兼容）」，
+在「在线语音合成」里填接口地址、模型与 Key，音色名（如 `alloy` / `nova` / `longxiaochun`）在「在线音色」里选择或手填。
+
+- 服务端 POST `<baseUrl>/audio/speech` 合成 mp3，以 base64 经 WebSocket 回给平板播放，音频不落盘；
+- 合成失败（未配置、超时、上游报错、音频过大）自动回退本地系统 TTS，不中断对话；
+- 在线 Key 同样只存服务端、只回尾号；`TTS_BASE_URL` / `TTS_API_KEY` / `TTS_MODEL` 可作默认值。
+
+**本地语音包**在「语音」下方：显示当前系统 TTS 引擎，点「下载 / 管理语音包」跳到系统语音设置，
+安装或切换语音包后回到 App 会自动重读音色，也可以点「刷新音色」立即更新「本地音色」下拉框。
+
 ### 5.2 开发者选项（软锁）
 
 设置 → 开发者默认锁定，口令 **`admin123`**（仅客户端校验，不进入任何日志或导出）。
@@ -375,7 +413,7 @@ LLM 未配置或不可达时走内置意图规则；配置后启用 Function Cal
 验证（详细分层见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)）：
 
 ```bash
-npm test                # 边界检查 + ESLint + 201 项单元/安全测试 + 41 项集成测试
+npm test                # 边界检查 + ESLint + 222 项单元/安全测试 + 46 项集成测试
 npm run boundary        # 只跑模块边界
 npm run lint            # no-undef / no-unused-vars（CI 必跑）
 npm run test:unit       # 告警 DSL / 设置 / 插件 / AstrBot / Python 桥 / 触摸 / 技能 / 配对
@@ -413,6 +451,8 @@ web/                       平板界面（零构建 ESM）
   src/core/alerts/         parser / engine
 server/                    进程入口 + 组合根 + 领域
   start.mjs                CLI（配置、信号、退出码）
+  desktop.mjs              桌面入口（Windows 安装包）：单进程起界面 + WS/后台/市场，
+                           注入「内置服务」连接（本机地址 + 令牌），stdin 优雅退出
   config.mjs               唯一 process.env 入口与校验
   app.mjs                  组合根（创建/回滚/关闭资源）
   kernel/                  结构化日志
@@ -435,12 +475,16 @@ android/
   app/src/main/cpp/        Cubism Native 接入层（JNI、Delegate、Model、View、渲染）
   third_party/cubism/      Cubism SDK 5-r.5（Core / Framework / Common / shaders）
 deploy/                    systemd unit + 生产环境变量模板
-dist/                      APK
-docs/                      截图、验收对照、ARCHITECTURE.md、MODULES.md、SECURITY.md
-tools/                     boundary / 单元测试（含 python-bridge / touch / skills / tts / pairing）/
-                           device-selftest（真机闭环）/ e2e / smoke / 模型预处理 / 示例插件生成
+desktop/                   Windows 桌面壳：launcher（C#：WebView2 + 托盘 + Windows 服务宿主）/
+                           installer.nsi（NSIS 安装器：服务注册/防火墙/快捷方式/卸载）/ assets（图标与安装向导图）
+dist/                      APK 与 Windows setup.exe
+docs/                      截图、WINDOWS.md、ARCHITECTURE.md、MODULES.md、SECURITY.md
+tools/                     boundary / 单元测试（含 desktop / python-bridge / touch / skills / tts / online-tts / pairing）/
+                           device-selftest（真机闭环）/ e2e / smoke / build-win（Windows 安装包）/
+                           make-win-assets（图标与品牌图）/ 模型预处理 / 示例插件生成
 .github/workflows/ci.yml   CI：边界 + 单元/安全 + 集成
 .github/workflows/release.yml  发布：签名密钥注入 + libnode 产物 + 对齐校验
+.github/workflows/windows.yml  Windows 安装包：构建 + 静默安装自检 + 产物上传
 ```
 
 ## 7. 原生 Cubism 渲染层
@@ -560,8 +604,10 @@ unit 只允许写 `/var/lib/ghost` 与 `/var/lib/ghost-market`，其余走 `Prot
   供后台与应急使用；未迁移的老设备仍共用它。生产请只发配对码。
 - 服务端只提供 HTTP/WS，不内置 TLS 终止；生产需要反向代理或内网隔离。
 - 唤醒词仍未接 Porcupine（当前是原生能量 VAD 触发识别）；真实 PCM 嘴型与本地 TTS/VITS 未接。
-  播报在平板上走系统 TTS（需要系统中文语音包，缺失时静音模拟）；音色取自设备已装的中文语音包，
-  设置里可选「自动 / 具体音色」，浏览器仍用 Web Speech 音色列表。
+  播报在平板上默认走系统 TTS（需要系统中文语音包，缺失时静音模拟）；设置 →「本地语音包」可跳到
+  系统语音设置安装/切换语音包，回到 App 会自动刷新音色列表，「本地音色」里选中后立即生效。
+  也可切到在线音色（服务端 OpenAI 兼容合成），但需要联网与 API Key，且每句播报多一次合成往返。
+  浏览器仍用 Web Speech 音色列表，语音包由浏览器/系统管理。
 - WASM 沙盒用 Worker + 超时终止实现资源限制，没有做指令级 fuel 计量；ABI 是规范 7.3 的实用子集。
 - 真实 MQTT / Home Assistant / 串口适配器未接入，设备目录由内置 `ha_mqtt` 模拟。
 - 后台的配置/信任公钥/记忆仍以服务端存储为准，与平板端本地数据尚未合并。
@@ -571,7 +617,10 @@ unit 只允许写 `/var/lib/ghost` 与 `/var/lib/ghost-market`，其余走 `Prot
   直接打进 APK，但首次仍需在 AstrBot 面板里配置一个模型提供商（应用内 LLM 配置不会自动同步）。
 - AstrBot 采用 AGPL-3.0-or-later，分发/商用前请自行确认其许可证义务。
 - 发布签名使用仓库内演示 keystore，正式发布必须替换。
-- 已提供 systemd unit 与 env 模板（`deploy/`）；未提供 Docker 镜像与桌面安装包。
+- 已提供 systemd unit 与 env 模板（`deploy/`）与 Windows 安装包（`npm run build:win`，见
+  [docs/WINDOWS.md](docs/WINDOWS.md)）；未提供 Docker 镜像与 macOS/Linux 桌面安装包。
+- Windows 服务以 `LocalSystem` 运行（免密开机自启的代价），服务数据在 `%PROGRAMDATA%\GhostAssistant`，
+  本机用户可读；只适合可信的单人/家庭电脑，不适合多人共用的公用机。
 - 模型为「缘」（用户提供）；正式发布请确认素材授权，替换模型改 `web/src/core/models.js`。
 - Cubism Native SDK 文件受 Live2D 授权约束，仅可在已获授权的范围内使用与分发。
 

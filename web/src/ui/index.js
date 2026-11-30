@@ -18,6 +18,7 @@ export function createUI({
   dialog,
   platform,
   llm = null,
+  tts = null,
   logs = null,
   voice = null,
   plugins = null,
@@ -45,7 +46,7 @@ export function createUI({
     openConsole: (tab) => actions.openConsole?.(tab),
   });
   const transcript = createTranscript({ store });
-  const sheet = createSettingsSheet({ store, home, actions, toast, platform, dialog, llm, logs, voice });
+  const sheet = createSettingsSheet({ store, home, actions, toast, platform, dialog, llm, tts, logs, voice });
   const pluginDemo = createPluginDemo({ home, toast });
 
   /* ---------------- 顶栏 ---------------- */
@@ -147,5 +148,6 @@ export function createUI({
     panels,
     update: () => panels.update(),
     refreshModels: sheet.refreshModels,
+    refreshVoiceOptions: sheet.refreshVoiceOptions,
   };
 }

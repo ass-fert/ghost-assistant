@@ -12,6 +12,13 @@
  * devices（目录与名称解析）/ text（分句与情绪）。
  */
 import { chatCompletion, maskLlmStatus, normalizeLlmPatch, readStoredLlm } from './llm.mjs';
+import {
+  TTS_DEFAULT_VOICE,
+  maskTtsStatus,
+  normalizeTtsPatch,
+  readStoredTts,
+  synthesizeSpeech,
+} from './tts.mjs';
 import { guessEmotion } from './text.mjs';
 import { executeTool, MAX_TOOL_CALLS, TOOL_DEFINITIONS } from './tools.mjs';
 import { runRules } from './rules.mjs';
@@ -28,13 +35,16 @@ import {
 const SEVERITIES = new Set(['info', 'warning', 'critical']);
 
 export class Agent {
-  constructor({ store, llm = null, astrbot = null, logger = console, maxToolCalls = MAX_TOOL_CALLS } = {}) {
+  constructor({ store, llm = null, tts = null, astrbot = null, logger = console, maxToolCalls = MAX_TOOL_CALLS } = {}) {
     this.store = store;
     this.logger = logger;
     this.astrbot = astrbot;
     // 环境变量 / 组合根注入的是默认值；平板写入的设置优先，null 表示未配置走规则兜底
     this.envLlm = llm || null;
     this.llm = readStoredLlm(store) ?? this.envLlm;
+    // 在线语音与本地系统 TTS 互补：未配置时前端自动回退本地音色
+    this.envTts = tts || null;
+    this.tts = readStoredTts(store) ?? this.envTts;
     this.maxToolCalls = Math.max(1, Number(maxToolCalls) || MAX_TOOL_CALLS);
     // 确定性技能层：命中就不调模型，指标落 store 并打日志。
     this.skills = createSkillLayer({ store, logger });
@@ -77,6 +87,56 @@ export class Agent {
       ]);
       const text = String(data?.choices?.[0]?.message?.content ?? '').trim();
       return { ok: true, latencyMs: Date.now() - started, model: data?.model ?? this.llm.model, reply: text.slice(0, 40) };
+    } catch (error) {
+      return { ok: false, error: String(error.message ?? error), latencyMs: Date.now() - started };
+    }
+  }
+
+  /** 在线语音是否可用（配置了接口地址）。 */
+  get ttsEnabled() {
+    return Boolean(this.tts?.baseUrl);
+  }
+
+  /** 在线语音状态：密钥只给尾号，明文永不出服务端。 */
+  ttsStatus() {
+    const source = readStoredTts(this.store) ? 'settings' : this.envTts ? 'env' : 'none';
+    return maskTtsStatus(this.tts, { source });
+  }
+
+  /** 平板提交在线语音配置：校验 → 落 store → 热更新；返回掩码后的状态。 */
+  configureTts(patch = {}) {
+    const { baseUrl, model, apiKey } = normalizeTtsPatch(patch);
+    this.store.setConfig('tts.base_url', baseUrl);
+    this.store.setConfig('tts.model', model);
+    // 空密钥表示「保持不变」；要清空必须显式传 clearKey
+    if (apiKey) this.store.setConfig('tts.api_key', apiKey);
+    if (patch.clearKey === true) this.store.setConfig('tts.api_key', '');
+    this.tts = readStoredTts(this.store) ?? this.envTts;
+    return this.ttsStatus();
+  }
+
+  /** 合一句话；未配置时抛中文错误，由桥回给平板并触发本地回退。 */
+  async synthesize(text, voice = '') {
+    if (!this.ttsEnabled) throw new Error('尚未配置在线语音合成');
+    return synthesizeSpeech(this.tts, { text, voice: voice || TTS_DEFAULT_VOICE });
+  }
+
+  /** 试听：合成一句短句，返回体积与耗时，不播放。 */
+  async testTts(voice = '') {
+    if (!this.ttsEnabled) return { ok: false, error: '尚未配置在线语音合成' };
+    const started = Date.now();
+    try {
+      const result = await synthesizeSpeech(this.tts, {
+        text: '你好，我是幽灵。',
+        voice: voice || TTS_DEFAULT_VOICE,
+      });
+      return {
+        ok: true,
+        latencyMs: Date.now() - started,
+        bytes: result.audio.length,
+        mime: result.mime,
+        voice: result.voice,
+      };
     } catch (error) {
       return { ok: false, error: String(error.message ?? error), latencyMs: Date.now() - started };
     }
@@ -304,5 +364,14 @@ export class Agent {
 export { TOOL_DEFINITIONS, MAX_TOOL_CALLS, TOOL_TIMEOUT_MS } from './tools.mjs';
 export { splitSentences } from './text.mjs';
 export { LLM_CONFIG_KEYS, LLM_DEFAULT_MODEL, maskLlmStatus, normalizeBaseUrl, normalizeLlmPatch } from './llm.mjs';
+export {
+  TTS_CONFIG_KEYS,
+  TTS_DEFAULT_MODEL,
+  TTS_DEFAULT_VOICE,
+  maskTtsStatus,
+  normalizeSpeechUrl,
+  normalizeTtsPatch,
+  synthesizeSpeech,
+} from './tts.mjs';
 export { createSkillLayer, SKILLS as SKILL_DEFINITIONS, matchSkill, summarizeMetrics } from './skills/index.mjs';
 export default Agent;

@@ -8,10 +8,38 @@ export class MarketClient {
     this.db = db;
     this.plugins = plugins;
     this.onLog = onLog ?? (() => {});
+    // 本次运行内修改后的地址；未修改时回落到组合根注入的初始值
+    this.overrideBase = '';
+  }
+
+  /** 当前生效地址（含运行时覆盖），供控制台 / 后台 RPC 共同读取。 */
+  get baseUrl() {
+    const value = this.overrideBase || String(this.getBaseUrl?.() ?? '');
+    return value.trim().replace(/\/+$/, '');
   }
 
   get base() {
-    return String(this.getBaseUrl()).replace(/\/$/, '');
+    return this.baseUrl;
+  }
+
+  /**
+   * 保存市场地址：校验协议、落在内存覆盖值，并持久化到 store。
+   * 页面不再直接篡改 getBaseUrl，避免后台 RPC 仍读到旧闭包。
+   */
+  async saveBaseUrl(url) {
+    const value = String(url ?? '').trim().replace(/\/+$/, '');
+    if (!value) throw new Error('市场地址不能为空');
+    let parsed;
+    try {
+      parsed = new URL(value);
+    } catch {
+      throw new Error('市场地址不是合法 URL');
+    }
+    if (!['http:', 'https:'].includes(parsed.protocol)) throw new Error('市场地址只支持 http/https');
+    // 先落盘再切换内存地址：持久化失败时不能留下「界面显示没保存、实际已换源」的状态
+    await this.db?.setConfig?.({ marketUrl: value });
+    this.overrideBase = value;
+    return value;
   }
 
   async request(path, options) {

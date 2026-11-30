@@ -95,8 +95,19 @@ export function loadConfig(env = process.env) {
           model: String(env.LLM_MODEL ?? 'gpt-4o-mini').trim() || 'gpt-4o-mini',
         };
 
-  const astrbotMode = String(env.ASTRBOT_MODE ?? 'local').trim().toLowerCase();
-  if (!['local', 'remote'].includes(astrbotMode)) {
+  // 在线语音（OpenAI 兼容 /audio/speech）：不配置时前端只用本地音色
+  const ttsDisabled = String(env.TTS_DISABLED ?? '') === '1';
+  const ttsBaseUrl = String(env.TTS_BASE_URL ?? '').trim();
+  const tts =
+    ttsDisabled || !ttsBaseUrl
+      ? null
+      : {
+          baseUrl: ttsBaseUrl,
+          apiKey: String(env.TTS_API_KEY ?? '').trim(),
+          model: String(env.TTS_MODEL ?? 'tts-1').trim() || 'tts-1',
+        };
+
+  const astrbotMode = String(env.ASTRBOT_MODE ?? 'local').trim().toLowerCase();  if (!['local', 'remote'].includes(astrbotMode)) {
     throw new Error(`ASTRBOT_MODE 只能是 local / remote，当前值：${astrbotMode}`);
   }
   const astrbotBaseUrl = String(env.ASTRBOT_BASE_URL ?? '').trim();
@@ -147,6 +158,7 @@ export function loadConfig(env = process.env) {
     dataDir: parseDir(env.GHOST_DATA_DIR, 'server/data'),
     marketDir: parseDir(env.GHOST_MARKET_DIR, 'market'),
     llm,
+    tts,
     astrbot,
     warnings: Object.freeze(warnings),
   });

@@ -18,7 +18,15 @@ function stateOf(connection) {
   return { label, stateClass };
 }
 
-function builtinHtml(available) {
+function builtinAddress(platform) {
+  try {
+    return new URL(String(platform?.builtinServer?.url?.() ?? '')).host || '127.0.0.1:8899';
+  } catch {
+    return '127.0.0.1:8899';
+  }
+}
+
+function builtinHtml(available, address = '127.0.0.1:8899') {
   if (!available) {
     return `
       <section class="setting-group">
@@ -31,7 +39,7 @@ function builtinHtml(available) {
       <h3 class="setting-group-title">内置服务</h3>
       <div class="setting-field">
         <div class="setting-label"><span>地址</span><small>只在本机回环</small></div>
-        <div class="setting-control"><code class="conn-code">127.0.0.1:8899</code></div>
+        <div class="setting-control"><code class="conn-code">${escapeHtml(address)}</code></div>
       </div>
       <div class="setting-field">
         <div class="setting-label"><span>访问令牌</span><small>首次启动随机生成，保存在本机</small></div>
@@ -94,12 +102,24 @@ function remoteHtml(settings, hasToken, masked) {
     </section>`;
 }
 
+function builtinCopy(platform) {
+  const desktop = platform?.kind === 'desktop';
+  return {
+    mode: desktop
+      ? '内置服务随桌面安装包运行在本机，开箱即用；远程服务连接局域网里的另一台服务端。'
+      : '内置服务在平板上直接运行，开箱即用；远程服务连接局域网里的电脑。',
+    meta: desktop ? '内置服务由本机托管' : '内置服务由平板托管',
+  };
+}
+
 export function renderConnection({ settings, connection, platform }) {
   const builtinAvailable = Boolean(platform?.builtinServer?.available?.());
+  const builtinHost = builtinAddress(platform);
   const mode = settings.serverMode === 'builtin' && builtinAvailable ? 'builtin' : 'remote';
   const { label, stateClass } = stateOf(connection);
   const hasToken = Boolean(settings.wsToken);
   const masked = maskToken(settings.wsToken);
+  const copy = builtinCopy(platform);
 
   return `
     <section class="setting-group">
@@ -111,17 +131,17 @@ export function renderConnection({ settings, connection, platform }) {
           aria-pressed="${mode === 'remote'}">远程服务</button>
       </div>
       <p class="setting-hint">${builtinAvailable
-        ? '内置服务在平板上直接运行，开箱即用；远程服务连接局域网里的电脑。'
+        ? copy.mode
         : '当前环境没有内置服务（浏览器预览，或未开启 ghostNode 的构建），只能连接远程服务。'}</p>
     </section>
 
-    ${mode === 'builtin' ? builtinHtml(builtinAvailable) : remoteHtml(settings, hasToken, masked)}
+    ${mode === 'builtin' ? builtinHtml(builtinAvailable, builtinHost) : remoteHtml(settings, hasToken, masked)}
 
     <section class="setting-group">
       <h3 class="setting-group-title">状态</h3>
       <div class="connection-status">
         <span class="status-pill ${stateClass}" id="conn-text">${escapeHtml(label)}</span>
-        <span class="status-meta">${mode === 'builtin' ? '内置服务由平板托管' : 'AstrBot 由服务端托管'}</span>
+        <span class="status-meta">${mode === 'builtin' ? copy.meta : 'AstrBot 由服务端托管'}</span>
       </div>
     </section>`;
 }

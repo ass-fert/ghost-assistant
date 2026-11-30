@@ -52,13 +52,23 @@ function controlHtml(field, value, { dynamicOptions } = {}) {
         </div>`;
     case 'select': {
       const options = optionList(field, dynamicOptions);
-      const hasCurrent = options.some((option) => option.value === value);
-      const current = hasCurrent ? value : field.default;
+      const current = String(value ?? '');
+      const hasCurrent = options.some((option) => String(option.value) === current);
+      // 动态选项可能消失（语音包被卸载）：保留真实值，不能悄悄显示成默认值
+      const unavailable = current !== '' && !hasCurrent;
+      const selected = hasCurrent ? current : String(field.default ?? '');
+      const placeholder = unavailable
+        ? `<option value="${escapeHtml(current)}" selected>${escapeHtml(current)}（当前不可用）</option>`
+        : '';
       return `
         <select class="text-input setting-select" ${FIELD_ATTR}="${field.key}" aria-label="${escapeHtml(field.label)}">
-          ${hasCurrent ? '' : `<option value="" selected disabled>${escapeHtml(String(value || '未选择'))}</option>`}
+          ${placeholder}
           ${options
-            .map((option) => `<option value="${escapeHtml(option.value)}" ${option.value === current ? 'selected' : ''}>${escapeHtml(option.label)}</option>`)
+            .map((option) => {
+              const optionValue = String(option.value);
+              const isSelected = !unavailable && optionValue === selected;
+              return `<option value="${escapeHtml(optionValue)}" ${isSelected ? 'selected' : ''}>${escapeHtml(option.label)}</option>`;
+            })
             .join('')}
         </select>`;
     }
@@ -71,7 +81,20 @@ function controlHtml(field, value, { dynamicOptions } = {}) {
           <input type="time" data-time-part="end" value="${escapeHtml(end)}" aria-label="结束时间" />
         </div>`;
     }
-    case 'text':
+    case 'text': {
+      // suggestions 渲染成 datalist：在线音色名因服务商而异，既要能选也要能自己填
+      const suggestions = Array.isArray(field.suggestions) ? field.suggestions.filter(Boolean) : [];
+      const listId = suggestions.length ? `setting-suggest-${field.key}` : '';
+      const list = listId
+        ? `<datalist id="${listId}">${suggestions
+          .map((item) => `<option value="${escapeHtml(String(item))}"></option>`)
+          .join('')}</datalist>`
+        : '';
+      return `
+        <input class="text-input setting-text" type="text" ${FIELD_ATTR}="${field.key}"
+          value="${escapeHtml(String(value ?? ''))}" spellcheck="false"
+          aria-label="${escapeHtml(field.label)}"${listId ? ` list="${listId}"` : ''} />${list}`;
+    }
     default:
       return `<input class="text-input setting-text" type="text" ${FIELD_ATTR}="${field.key}" value="${escapeHtml(String(value ?? ''))}" spellcheck="false" aria-label="${escapeHtml(field.label)}" />`;
   }
@@ -156,7 +179,31 @@ export function bindFields(root, { onChange, dynamicOptions } = {}) {
     }
 
     if (field.type === 'number') {
-      element.addEventListener('change', () => onChange(key, Number(element.value)));
+      // 清空/乱填不回写 NaN 或 0，恢复到最近一次有效值；越界按 min/max 夹紧
+      let lastValid = element.value;
+      element.addEventListener('change', () => {
+        const raw = String(element.value ?? '').trim();
+        const numeric = Number(raw);
+        if (raw === '' || !Number.isFinite(numeric)) {
+          element.value = lastValid;
+          return;
+        }
+        const min = Number.isFinite(field.min) ? field.min : -Infinity;
+        const max = Number.isFinite(field.max) ? field.max : Infinity;
+        const clamped = Math.min(max, Math.max(min, numeric));
+        element.value = String(clamped);
+        lastValid = element.value;
+        onChange(key, clamped);
+      });
+      continue;
+    }
+
+    if (field.type === 'text' || field.type === undefined) {
+      element.addEventListener('change', () => {
+        const value = String(element.value ?? '').trim();
+        element.value = value;
+        onChange(key, value);
+      });
       continue;
     }
 

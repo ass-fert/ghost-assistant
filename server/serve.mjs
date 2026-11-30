@@ -7,7 +7,7 @@
  *   - `createStaticServer()` 只负责 HTTP 语义，不读环境变量，便于单测直接调用；
  *   - 直接 `node server/serve.mjs web` 时才是 CLI（读 PORT / argv 并监听）。
  */
-import { createReadStream, statSync } from 'node:fs';
+import { createReadStream, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, isAbsolute, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -73,9 +73,18 @@ export function resolveStaticPath(root, requestUrl) {
 
 /**
  * 创建静态服务器（不监听）。
- * @param {{ root?: string, logger?: Pick<Console,'log'|'error'> }} [options]
+ *
+ * `transformHtml` 是给桌面壳用的唯一挂钩：桌面端需要在页面脚本执行前注入
+ * 「本机服务地址 + 令牌」，又不想改前端代码或把令牌塞进 URL。默认不注入，
+ * `npm run web` 的行为完全不变。
+ *
+ * @param {{
+ *   root?: string,
+ *   logger?: Pick<Console,'log'|'error'>,
+ *   transformHtml?: ((input: { pathname: string, html: string }) => string|Buffer)|null,
+ * }} [options]
  */
-export function createStaticServer({ root = 'web', logger = console } = {}) {
+export function createStaticServer({ root = 'web', logger = console, transformHtml = null } = {}) {
   const rootDir = resolve(root);
 
   const server = createServer((req, res) => {
@@ -97,6 +106,25 @@ export function createStaticServer({ root = 'web', logger = console } = {}) {
     }
     if (stat.isDirectory()) {
       res.writeHead(302, { location: `${target.pathname.replace(/\/$/, '')}/index.html` }).end();
+      return;
+    }
+
+    if (transformHtml && target.pathname.toLowerCase().endsWith('.html')) {
+      let body;
+      try {
+        const html = readFileSync(target.filePath, 'utf8');
+        body = Buffer.from(String(transformHtml({ pathname: target.pathname, html })), 'utf8');
+      } catch (error) {
+        logger.error?.(`[web] 页面处理失败 ${target.pathname}：${error.message}`);
+        res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' }).end('页面处理失败');
+        return;
+      }
+      res.writeHead(200, {
+        'content-type': MIME['.html'],
+        'content-length': body.length,
+        'cache-control': 'no-store',
+      });
+      res.end(body);
       return;
     }
 
@@ -134,7 +162,14 @@ export function createStaticServer({ root = 'web', logger = console } = {}) {
       });
     },
     close() {
-      return new Promise((resolvePromise) => server.close(() => resolvePromise()));
+      return new Promise((resolvePromise) => {
+        server.close(() => resolvePromise());
+        // 先放掉空闲的 keep-alive 连接，再给在途请求一点点时间；静态资源都很小，
+        // 250ms 足够，避免桌面退出时被浏览器/WebView 的空闲连接拖到 keep-alive 超时。
+        server.closeIdleConnections?.();
+        const timer = setTimeout(() => server.closeAllConnections?.(), 250);
+        timer.unref?.();
+      });
     },
   };
 }

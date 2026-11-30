@@ -12,6 +12,10 @@ export const UPLINK = Object.freeze({
   ALERT: 'alert',
   TOOL_RESULT: 'tool_result',
   ADMIN_RESPONSE: 'admin_response',
+  TTS_STATUS: 'tts_status',
+  TTS_CONFIG: 'tts_config',
+  TTS_TEST: 'tts_test',
+  TTS_SYNTH: 'tts_synth',
 });
 
 export const DOWNLINK = Object.freeze({

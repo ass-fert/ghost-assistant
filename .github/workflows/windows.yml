@@ -1,0 +1,80 @@
+name: windows-installer
+
+# Windows 桌面版安装包：源码校验 → 构建 setup.exe → 静默安装自检 → 产物上传。
+# 跑在 GitHub 托管的 windows-latest（自带管理员权限与 .NET Framework csc）。
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: 源码校验（边界 / ESLint / 单测 / 集成）
+        run: |
+          npm ci
+          npm test
+
+      - name: 构建安装包
+        run: npm run build:win
+
+      - name: 静默安装 + 服务/自检 + 卸载
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Get-ChildItem dist\*-win-x64-setup.exe | Select-Object -First 1
+          if (-not $setup) { throw '没有产出 setup.exe' }
+          Start-Process -FilePath $setup.FullName -ArgumentList '/S' -Wait
+
+          $app = 'C:\Program Files\GhostAssistant\GhostAssistant.exe'
+          if (-not (Test-Path $app)) { throw '安装目录里没有 GhostAssistant.exe' }
+
+          # Windows 服务必须装好、是自动启动并且在跑
+          $service = Get-Service -Name GhostAssistant -ErrorAction Stop
+          if ($service.Status -ne 'Running') { throw "服务状态异常：$($service.Status)" }
+          if ($service.StartType -ne 'Automatic') { throw "服务启动类型异常：$($service.StartType)" }
+
+          $check = Start-Process -FilePath $app -ArgumentList '--check' -Wait -PassThru
+          if ($check.ExitCode -ne 0) {
+            Get-Content "$env:PROGRAMDATA\GhostAssistant\logs\*.log" -ErrorAction SilentlyContinue
+            Get-Content "$env:LOCALAPPDATA\GhostAssistant\logs\*.log" -ErrorAction SilentlyContinue
+            throw "自检失败，退出码 $($check.ExitCode)"
+          }
+
+          $health = Invoke-WebRequest 'http://127.0.0.1:8090/health' -UseBasicParsing
+          if ($health.StatusCode -ne 200) { throw '健康检查未通过' }
+          if ((Get-Service -Name GhostAssistant).Status -ne 'Running') { throw '自检后服务未运行' }
+
+          Start-Process -FilePath 'C:\Program Files\GhostAssistant\uninstall.exe' -ArgumentList '/S' -Wait
+          if (Test-Path 'C:\Program Files\GhostAssistant') { throw '卸载后安装目录仍存在' }
+          if (Get-Service -Name GhostAssistant -ErrorAction SilentlyContinue) { throw '卸载后服务仍然存在' }
+
+      - name: 校验产物（大小 / 哈希）
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem dist\*-win-x64-setup.exe | Select-Object -First 1
+          if ($setup.Length -lt 20MB) { throw "安装包异常小：$($setup.Length) bytes" }
+          Get-Content "$($setup.FullName).sha256"
+          Get-FileHash $setup.FullName -Algorithm SHA256 | Format-List
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ghost-windows-setup
+          path: |
+            dist/*-win-x64-setup.exe
+            dist/*-win-x64-setup.exe.sha256
+          retention-days: 14

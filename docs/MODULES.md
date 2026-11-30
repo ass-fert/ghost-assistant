@@ -24,8 +24,8 @@ node tools/boundary.mjs --verbose   # 打印完整依赖图
 | --- | --- | --- |
 | `web/src/shared` | DOM/时间/服务地址等无状态工具 | 无 |
 | `web/src/core` | 协议、存储、家居、语音、形象、触摸分区、告警、插件、市场、uiSchema 引擎 | `shared`、`core` 内部 |
-| `web/src/platform` | 浏览器 / Android `GhostShell` 适配（含 `tts` 能力：系统 TTS 播报与音色列表） | `shared` |
-| `web/src/app` | 设置、运行时预设、模型服务配置、屏幕常亮、会话、播报、下行、RPC、告警接线等应用服务 | `core`、`shared` |
+| `web/src/platform` | 浏览器 / Android `GhostShell` / Windows 桌面壳适配（桌面壳多一个「内置服务」能力；含 `tts` 能力：系统 TTS 播报、音色列表与语音包管理） | `shared` |
+| `web/src/app` | 设置、运行时预设、模型服务/在线语音配置、屏幕常亮、会话、播报、下行、RPC、告警接线等应用服务 | `core`、`shared` |
 | `web/src/ui` | 首页壳层、面板宿主（`panel-host.js`）、设置弹层（`ui/settings/`）、视图组件 | `core`（只读模型/渲染器）、`shared` |
 | `web/src/pages` | 控制台路由页 | `core`、`ui`、`shared` |
 | `web/src/main.js` | **唯一组合根** | 全部 Web 上下文 |
@@ -34,7 +34,9 @@ node tools/boundary.mjs --verbose   # 打印完整依赖图
 
 - `core/` 不访问 DOM，`ui-engine` 是唯一例外（它本身就是渲染引擎）；
 - `ui/`、`pages/` 通过构造参数拿依赖，不 import `main.js`，不反向依赖 `app`；
-- `platform/` 不知道业务，只暴露能力接口。
+- `platform/` 不知道业务，只暴露能力接口；
+- 控制台标签的异步渲染必须经 `pages/console/lifecycle.js`：新标签开始即回收旧标签，过期结果禁止再写 DOM；
+- 「接口地址 + 模型 + 密钥」这类服务端配置必须复用 `ui/settings/service-config.js`，不允许在页面里复制绑定逻辑。
 
 ### Web 公共入口
 
@@ -44,10 +46,10 @@ node tools/boundary.mjs --verbose   # 打印完整依赖图
 | 存储 | `core/db.js` | `core/db/*` |
 | 告警 | `core/alerts.js` | `core/alerts/*` |
 | uiSchema | `core/ui-engine.js` | `core/ui-engine/*` |
-| 设置 | `ui/settings/index.js` | `ui/settings/*`（dev-lock / fields / 二级页 / log-view） |
+| 设置 | `ui/settings/index.js` | `ui/settings/*`（dev-lock / fields / service-config / 二级页 / log-view） |
 | 面板 | `ui/panels/index.js` | `ui/panels/*`（home / downloaded / rail）；宿主 `ui/panel-host.js` 是公开文件 |
-| 控制台 | `pages/console/index.js` | `pages/console/*` |
-| 平台 | `platform/index.js` | `platform/android.js`、`browser.js` |
+| 控制台 | `pages/console/index.js` | `pages/console/*`（tabs 登记表 / lifecycle / chart / format + 各标签页） |
+| 平台 | `platform/index.js` | `platform/android.js`、`browser.js`、`desktop.js`（Windows 安装包的「内置服务」） |
 
 `core/` 顶层文件（`home.js`、`voice.js`、`avatar.js`、`protocol.js`…）本身就是公共 API。
 
@@ -60,13 +62,14 @@ node tools/boundary.mjs --verbose   # 打印完整依赖图
 | `server/kernel` | 结构化日志等基础设施 | 无 |
 | `server/devices` | 设备目录、风险判定、名称解析 | 无 |
 | `server/store` | 持久化（SQLite/JSON）、repos、门面 | `kernel` |
-| `server/agent` | LLM、工具、规则兜底、文本处理、本地意图判定、**确定性技能层（skills/：定义/匹配/执行/指标）**、模型服务配置与密钥掩码 | `devices`、`kernel`（`store` 由组合根注入） |
+| `server/agent` | LLM、工具、规则兜底、文本处理、本地意图判定、**确定性技能层（skills/：定义/匹配/执行/指标）**、模型服务配置与密钥掩码、**在线语音合成（OpenAI 兼容 /audio/speech）** | `devices`、`kernel`（`store` 由组合根注入） |
 | `server/astrbot` | AstrBot 内置运行时：配置/安装/**宿主（process/inprocess/python-bridge）**/**传输（http/direct）**/OpenAPI 客户端 | `kernel`（`store` 与配置由组合根注入） |
 | `server/bridge` | WebSocket 桥、单连接会话、风险确认、RPC、**设备配对（一机一令牌）**、触摸台词 | `devices`、`agent`、`kernel`（`store` 注入） |
 | `server/admin` | 局域网后台、鉴权、按资源路由 | `store`、`bridge`、`kernel` |
 | `server/market` | 市场 API、签名、吊销 | `store`、`kernel` |
 | `server/app.mjs` | **组合根**：创建/回滚/关闭资源 | 全部服务端上下文 |
 | `server/start.mjs` | CLI：配置、信号、退出码 | `config`、`app` |
+| `server/desktop.mjs` | 桌面入口（Windows 安装包）：单进程起界面 + WS/后台/市场、注入「内置服务」连接（本机地址 + 令牌）、stdin 优雅退出 | `config`、`app`、`serve` |
 | `server/selftest.mjs` | 集成测试入口 | 公共入口 |
 
 硬约束：
@@ -119,7 +122,22 @@ server/start.mjs        进程入口（只做 CLI）
        ├─ createBridge({ port, token, store, agent }) -> start()
        ├─ startAdmin({ port, store, password, bridge, astrbot, marketUrl })
        └─ startMarket({ port, marketDir, store })
+
+server/desktop.mjs      桌面入口（Windows 安装包）
+  └─ config.mjs / app.mjs 与 CLI 共用组合根
+  └─ serve.mjs           只多一个 transformHtml：向页面注入本机 ws 地址与令牌
 ```
+
+桌面壳（`desktop/`）不是 JS 模块，不受分层矩阵约束，但必须守住同样的边界：
+
+- `desktop/launcher/*.cs` 只做进程与窗口管理：`GhostAssistantService.exe` 是 Windows 服务宿主，
+  `GhostAssistant.exe` 是托盘/WebView2 客户端（服务在跑就只连服务）；不复制任何业务逻辑，
+  服务端配置只通过环境变量注入；
+- 服务数据在 `%PROGRAMDATA%\GhostAssistant`，托盘缓存/自检日志在 `%LOCALAPPDATA%\GhostAssistant`，
+  两处都不放业务代码；
+- `desktop/installer.nsi` 只负责文件/快捷方式/注册表/防火墙/卸载，不写死在源码里；
+- 真正的「桌面行为」都在 `server/desktop.mjs`，它必须继续走 `config.mjs` + `app.mjs`，
+  不允许在 C# 或 NSIS 里另起一套端口/令牌逻辑。
 
 配置规则：
 
@@ -138,7 +156,7 @@ server/start.mjs        进程入口（只做 CLI）
 | --- | --- | --- |
 | `npm run boundary` | 架构 | 分层、公共入口、循环、未声明依赖、兼容壳 |
 | `npm run lint` | 静态 | `no-undef` / `no-unused-vars`（零预设） |
-| `npm run test:unit` | 单元/安全 | 告警 DSL、ZIP、协议、平台、模型目录、插件验签与运行时、静态服务、设置模型/预设、开发者锁、日志脱敏、模型服务配置、面板契约与权限、配置、AstrBot、**Python 桥协议与 Android 入口**、**触摸分区与技能层** |
+| `npm run test:unit` | 单元/安全 | 告警 DSL、ZIP、协议、平台、模型目录、插件验签与运行时、静态服务（含桌面注入钩子）、设置模型/预设、开发者锁、日志脱敏、模型服务配置、面板契约与权限、配置、AstrBot、**桌面入口（单进程起界面 + 注入 + 优雅退出）**、**Python 桥协议与 Android 入口**、**触摸分区与技能层** |
 | `npm run test:integration` | 集成 | store 双后端、bridge、admin 鉴权/CSRF/RPC、market、agent、模型服务通道 |
 | `npm test` | 全部 | 以上四项，CI 必跑 |
 

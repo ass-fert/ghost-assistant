@@ -35,8 +35,11 @@ public final class TtsEngine {
     private static final int MAX_VOICES = 32;
 
     private TextToSpeech engine;
+    private volatile boolean initialized = false;
     private volatile boolean ready = false;
     private volatile List<Voice> voices = List.of();
+    private volatile String engineName = "";
+    private volatile String engineLabel = "";
     private Runnable onDone;
 
     public TtsEngine(Context context) {
@@ -45,41 +48,103 @@ public final class TtsEngine {
                 Log.w(TAG, "TTS 初始化失败，status=" + status);
                 return;
             }
-            int result = engine.setLanguage(Locale.SIMPLIFIED_CHINESE);
-            if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
-                // 简体中文包缺失时退回「中文」通用标签；再不行就明确标记不可用，
-                // 由前端退回静音模拟，而不是拿英文引擎硬读中文（更糟）。
-                result = engine.setLanguage(Locale.CHINESE);
-            }
-            if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
-                Log.w(TAG, "系统缺少中文语音包，TTS 不可用");
-                return;
-            }
-            engine.setOnUtteranceProgressListener(new UtteranceProgressListener() {
-                @Override
-                public void onStart(String utteranceId) {
-                    /* 开始事件暂不需要：JS 侧已在调用前进入 SPEAKING */
-                }
-
-                @Override
-                public void onDone(String utteranceId) {
-                    Log.d(TAG, "播报完成：" + utteranceId);
-                    notifyDone();
-                }
-
-                @Override
-                public void onError(String utteranceId) {
-                    Log.w(TAG, "播报失败：" + utteranceId);
-                    notifyDone();
-                }
-            });
-            voices = collectVoices(engine);
-            ready = true;
-            Voice voice = engine.getVoice();
-            String current = voice == null ? "?" : voice.getName();
-            Log.i(TAG, "TTS 就绪（status=" + result + "，默认音色=" + current
-                    + "，中文音色 " + voices.size() + " 个）");
+            initialized = true;
+            onEngineReady();
         });
+    }
+
+    /** 初始化 / 语音包变更后重新就绪；缺少中文语音包时保持不可用，等用户装完再试。 */
+    private synchronized void onEngineReady() {
+        if (engine == null) return;
+        if (!applyChineseLanguage()) {
+            ready = false;
+            voices = List.of();
+            Log.w(TAG, "系统缺少中文语音包，TTS 不可用（可在系统语音设置里安装）");
+            return;
+        }
+        engine.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+            @Override
+            public void onStart(String utteranceId) {
+                /* 开始事件暂不需要：JS 侧已在调用前进入 SPEAKING */
+            }
+
+            @Override
+            public void onDone(String utteranceId) {
+                Log.d(TAG, "播报完成：" + utteranceId);
+                notifyDone();
+            }
+
+            @Override
+            public void onError(String utteranceId) {
+                Log.w(TAG, "播报失败：" + utteranceId);
+                notifyDone();
+            }
+        });
+        engineName = engine.getDefaultEngine();
+        engineLabel = labelForEngine(engineName);
+        voices = collectVoices(engine);
+        ready = true;
+        Voice voice = engine.getVoice();
+        Log.i(TAG, "TTS 就绪（引擎=" + engineLabel + "，默认音色=" + (voice == null ? "?" : voice.getName())
+                + "，中文音色 " + voices.size() + " 个）");
+    }
+
+    private boolean applyChineseLanguage() {
+        int result = engine.setLanguage(Locale.SIMPLIFIED_CHINESE);
+        if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
+            // 简体中文包缺失时退回「中文」通用标签；再不行就明确标记不可用，
+            // 由前端退回静音模拟，而不是拿英文引擎硬读中文（更糟）。
+            result = engine.setLanguage(Locale.CHINESE);
+        }
+        return result != TextToSpeech.LANG_MISSING_DATA && result != TextToSpeech.LANG_NOT_SUPPORTED;
+    }
+
+    private String labelForEngine(String name) {
+        if (name == null || name.isEmpty()) return "";
+        try {
+            for (TextToSpeech.EngineInfo info : engine.getEngines()) {
+                if (info != null && name.equals(info.name)) {
+                    return info.label == null || info.label.isEmpty() ? name : info.label;
+                }
+            }
+        } catch (RuntimeException error) {
+            Log.w(TAG, "读取 TTS 引擎列表失败", error);
+        }
+        return name;
+    }
+
+    /**
+     * 语音包安装/切换后回到 App 时调用：重试初始化并重读音色列表。
+     * 启动时缺中文语音包的情况也靠这里补一次，装完不必重启 App。
+     */
+    public synchronized boolean reloadVoices() {
+        if (engine == null || !initialized) return false;
+        try {
+            if (!ready) {
+                onEngineReady();
+            } else if (!applyChineseLanguage()) {
+                ready = false;
+                voices = List.of();
+            } else {
+                voices = collectVoices(engine);
+            }
+        } catch (RuntimeException error) {
+            Log.w(TAG, "重读音色失败", error);
+            return false;
+        }
+        return ready;
+    }
+
+    /** 当前系统 TTS 引擎（设置面板显示「语音包装在哪」）。 */
+    public String engineInfoJson() {
+        try {
+            JSONObject item = new JSONObject();
+            item.put("name", engineName);
+            item.put("label", engineLabel);
+            return item.toString();
+        } catch (Exception error) {
+            return "{}";
+        }
     }
 
     private void notifyDone() {
@@ -266,7 +331,10 @@ public final class TtsEngine {
 
     public void shutdown() {
         ready = false;
+        initialized = false;
         voices = List.of();
+        engineName = "";
+        engineLabel = "";
         onDone = null;
         if (engine != null) {
             engine.stop();

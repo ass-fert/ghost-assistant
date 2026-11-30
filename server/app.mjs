@@ -66,7 +66,7 @@ export async function createApp({
       logger,
     });
 
-    const agent = new Agent({ store, llm: config.llm, astrbot, logger });
+    const agent = new Agent({ store, llm: config.llm, tts: config.tts, astrbot, logger });
     bridge = createBridge({
       port: config.bridgePort,
       host: config.bindHost ?? '0.0.0.0',

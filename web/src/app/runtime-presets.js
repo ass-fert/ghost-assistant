@@ -75,8 +75,10 @@ export function avatarTuningOf(settings = {}) {
 
 export function voiceOptionsOf(settings = {}) {
   return {
+    source: settings.ttsSource === 'online' ? 'online' : 'local',
     lang: settings.asrLang,
     voiceName: settings.ttsVoice ?? '',
+    onlineVoice: settings.ttsOnlineVoice ?? '',
     rate: settings.ttsRate,
     volume: settings.ttsVolume,
     simulateCharMs: SIMULATE_CHAR_MS,

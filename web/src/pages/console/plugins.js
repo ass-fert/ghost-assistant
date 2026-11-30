@@ -23,13 +23,28 @@ export async function renderPlugins({ db, home, plugins, ui, panels }, body, nav
   }
   const pane = h('div', { class: 'pane' });
   const list = h('div', { class: 'pane' });
+  let manager = null;
+
+  /** 插件增删会改变面板栏；控制台自己的面板列表也要同步重画。 */
+  async function syncPanels() {
+    await panels?.refresh?.();
+    manager?.redraw();
+  }
+
   const devmode = Boolean(await db?.getConfig('devmode', false));
   const devToggle = h('button', { class: 'switch', type: 'button', role: 'switch', 'aria-checked': String(devmode) });
   devToggle.addEventListener('click', async () => {
     const next = devToggle.getAttribute('aria-checked') !== 'true';
-    devToggle.setAttribute('aria-checked', String(next));
-    await db?.setConfig({ devmode: next });
-    ui?.toast(next ? '开发者模式已开启，可安装未签名插件' : '开发者模式已关闭');
+    devToggle.disabled = true;
+    try {
+      await db?.setConfig({ devmode: next });
+      devToggle.setAttribute('aria-checked', String(next));
+      ui?.toast(next ? '开发者模式已开启，可安装未签名插件' : '开发者模式已关闭');
+    } catch (error) {
+      ui?.toast(`保存失败：${error.message}`, 'warn', 5000);
+    } finally {
+      devToggle.disabled = false;
+    }
   });
 
   const fileInput = h('input', { type: 'file', accept: '.zip', style: 'display:none' });
@@ -40,6 +55,7 @@ export async function renderPlugins({ db, home, plugins, ui, panels }, body, nav
       ui?.toast('正在校验并安装…');
       const record = await plugins.installFile(file);
       ui?.toast(`已安装 ${record.name} v${record.version}`);
+      await syncPanels();
       renderList();
     } catch (error) {
       ui?.toast(`安装失败：${error.message}`, 'warn', 5200);
@@ -55,6 +71,7 @@ export async function renderPlugins({ db, home, plugins, ui, panels }, body, nav
         const buffer = await response.arrayBuffer();
         const record = await plugins.installBuffer(buffer, { source: 'demo-night.zip' });
         ui?.toast(`已安装 ${record.name} v${record.version}`);
+        await syncPanels();
         renderList();
       } catch (error) {
         ui?.toast(`安装失败：${error.message}`, 'warn', 5200);
@@ -104,9 +121,15 @@ export async function renderPlugins({ db, home, plugins, ui, panels }, body, nav
     for (const record of records) {
       const toggle = h('button', { class: 'switch', type: 'button', role: 'switch', 'aria-checked': String(record.enabled) });
       toggle.addEventListener('click', async () => {
-        await plugins.setEnabled(record.id, !record.enabled);
-        await panels?.refresh?.();
-        renderList();
+        toggle.disabled = true;
+        try {
+          await plugins.setEnabled(record.id, !record.enabled);
+          await syncPanels();
+          renderList();
+        } catch (error) {
+          ui?.toast(`切换失败：${error.message}`, 'warn', 5000);
+          toggle.disabled = false;
+        }
       });
       const actions = h('div', { class: 'item-actions' });
       if (record.type === 'ui_page') {
@@ -128,8 +151,13 @@ export async function renderPlugins({ db, home, plugins, ui, panels }, body, nav
       }
       actions.append(h('button', {
         class: 'mini-btn danger', type: 'button', text: '卸载', onclick: async () => {
-          await plugins.uninstall(record.id);
-          renderList();
+          try {
+            await plugins.uninstall(record.id);
+            await syncPanels();
+            renderList();
+          } catch (error) {
+            ui?.toast(`卸载失败：${error.message}`, 'warn', 5000);
+          }
         },
       }));
       list.append(h('div', { class: 'item' },
@@ -141,8 +169,9 @@ export async function renderPlugins({ db, home, plugins, ui, panels }, body, nav
     }
   }
 
+  manager = createPanelManager({ panels, plugins, ui }, () => renderList());
   pane.append(
-    createPanelManager({ panels, plugins, ui }, () => renderList()).el,
+    manager.el,
     h('div', { class: 'chart-box' },
       h('div', { class: 'pane-row' },
         h('span', { class: 'pane-note', text: '插件在独立 Worker 沙盒中运行，权限与信任等级受限。' }),

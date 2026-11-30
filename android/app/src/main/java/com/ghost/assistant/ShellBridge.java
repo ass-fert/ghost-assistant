@@ -242,6 +242,27 @@ public class ShellBridge {
         return engine == null ? "[]" : engine.voicesJson();
     }
 
+    /** 语音包安装/切换后重读音色列表；返回中文语音是否可用。 */
+    @JavascriptInterface
+    public boolean ttsReloadVoices() {
+        TtsEngine engine = host.ttsEngine();
+        return engine != null && engine.reloadVoices();
+    }
+
+    /** 当前系统 TTS 引擎（JSON {name,label}），给设置面板显示语音包来源。 */
+    @JavascriptInterface
+    public String ttsEngine() {
+        TtsEngine engine = host.ttsEngine();
+        return engine == null ? "{}" : engine.engineInfoJson();
+    }
+
+    /** 打开系统语音包管理（安装语音数据 / TTS 设置），装完回到 App 会自动刷新。 */
+    @JavascriptInterface
+    public boolean openTtsVoiceData() {
+        intents.openTtsVoiceData();
+        return true;
+    }
+
     /**
      * voice 为空字符串表示跟随系统默认中文音色；WebView 不支持同名方法重载，
      * 所以这里只保留三参版本，由 JS 侧固定传满三个参数。

@@ -12,7 +12,7 @@
 │    ├─ ui/*         首页壳层、面板宿主（ui/panel-host.js）、设备面板、字幕、设置、确认框 │
 │    ├─ pages/console/*  控制台壳层 + 7 个标签页（history/alerts/devices/plugins/...） │
 │    ├─ core/*       协议、存储、家居、语音、形象、告警、插件、市场、日志、uiSchema 引擎 │
-│    ├─ platform/*   浏览器 / Android GhostShell 适配                                  │
+│    ├─ platform/*   浏览器 / Android GhostShell / Windows 桌面壳适配                │
 │    └─ shared/*     DOM、服务地址、时间常量与免打扰判定                                │
 └────────────────────────────────────────────────────────────────────────────────────┘
 
@@ -28,7 +28,7 @@
 │    ├─ bridge/      createBridge() 实例：设备缓存、连接集合、RPC、单连接会话、pairing（一机一令牌）、touch（触摸台词）
 │    ├─ admin/       http 基础件、auth（Basic/Cookie/CSRF/锁定）、routes/* 按资源路由   │
 │    ├─ market/      zip、keys、catalog（扫描/签名）、index（HTTP）                     │
-│    └─ selftest.mjs 41 项集成测试（自建 store/端口，不经过 start.mjs）                 │
+│    └─ selftest.mjs 46 项集成测试（自建 store/端口，不经过 start.mjs，含假在线语音服务商）  │
 │                                                                                      │
 │  vendor/astrbot/   AstrBot 4.29.4 内嵌源码（第三方 AGPL，独立于模块矩阵）             │
 └────────────────────────────────────────────────────────────────────────────────────┘
@@ -78,7 +78,7 @@
 | `app/downlink.js` | WS 下行事件分发 | `createDownlinkHandler(deps).handle(message)` |
 | `app/actions.js` | 用户动作 + 设置写入/运行时接线 | `createActions(deps)` → submitText/toggleMic/setModel/importModel/updateSettings |
 | `app/admin-rpc.js` | 后台 RPC 方法表 | `createAdminRpc(deps).handle(message)` |
-| `platform/index.js` | 平台适配 | `createPlatform(shell)` → 统一能力接口 |
+| `platform/index.js` | 平台适配（浏览器 / Android / 桌面壳） | `createPlatform(shell)` → 统一能力接口；桌面壳的 `builtinServer` 指向本机注入地址 |
 | `ui/index.js` | 首页壳层 | `createUI({ store, home, actions, toast, dialog, platform })` |
 | `pages/console/index.js` | 控制台路由 | `createConsole(ctx)`，标签页签名 `(ctx, body, nav)` |
 | `core/ui-engine.js` | uiSchema 渲染 | `renderUiPage(schema, ctx)` |
@@ -117,6 +117,7 @@ export async function renderXxx(ctx, body, nav) {
 | `agent/index.js` | Agent 运行时 + 模型服务配置（密钥只回尾号） | `new Agent({ store, llm, astrbot })` → `handleUtterance/handleAlert/llmStatus/configureLlm/testLlm` |
 | `astrbot/index.mjs` | AstrBot 内置运行时 | `createAstrBotRuntime({ store, defaults, dataDir })` → `start/stop/install/status/chat/updateSettings` |
 | `market/index.js` | 市场服务 | `startMarket({ port, store })` |
+| `desktop.mjs` | 桌面入口（Windows 安装包）：单进程起界面 + WS/后台/市场 | `startDesktop({ env })` → `{ config, app, staticServer, url, wsUrl, close }`；`buildBootstrapScript/injectBootstrap` 只用于向页面注入「内置服务」连接（本机地址 + 令牌） |
 
 `Store` 门面保留原有方法名（`getConfig` / `addChat` / `listDevices`…），内部委派给
 `store/repos/*`，因此测试与旧调用无需改动。
@@ -127,8 +128,8 @@ export async function renderXxx(ctx, body, nav) {
 | --- | --- |
 | `npm run boundary` | 分层矩阵、公共入口、循环依赖、未声明依赖、兼容壳 |
 | `npm run lint` | `no-undef` / `no-unused-vars`（零预设，CI 必跑） |
-| `npm run test:unit` | 告警 DSL、ZIP、协议、平台、模型目录、插件验签与运行时、静态服务、设置模型/预设、开发者锁、日志脱敏、模型服务配置、面板契约与权限、配置、AstrBot、Python 桥、触摸、技能、配对（201 项） |
-| `npm run test:integration` | store 双后端、bridge、admin 鉴权/CSRF/RPC、market、agent、模型服务通道（41 项） |
+| `npm run test:unit` | 告警 DSL、ZIP、协议、平台、模型目录、插件验签与运行时、静态服务（含桌面注入钩子）、设置模型/预设、开发者锁、日志脱敏、模型服务配置、面板契约与权限、配置、AstrBot、桌面入口、Python 桥、触摸、技能、配对（241 项） |
+| `npm run test:integration` | store 双后端、bridge、admin 鉴权/CSRF/RPC、market、agent、模型服务通道（47 项） |
 | `npm test` | 以上四项，CI 必跑 |
 | `node tools/e2e.mjs` | 启动 → 连接 → 对话 → 告警 → 插件安装 → 控制台历史 → 刷新恢复 |
 | `node tools/smoke.mjs` | 首页/设置/7 个控制台标签/插件 ui_page/ui-engine 全节点/确认框 |
